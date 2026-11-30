@@ -2001,83 +2001,7 @@ def category_mix_kgs_card(day):
         "metrics": [(f"{w[kgs].sum():,.0f}", "Total Kg"), (_cm_amt(w[amt].sum()), "Total Amt")] + tiles,
         "details": details,
     }
-CM_KGS_MERGE2 = ("PU FOAM SHEET + PROFILE SHEET", ["PU FOAM SHEET", "PROFILE SHEET 1ST GRADE"])
 
-
-def category_mix_kgs_card(day):
-    r, err = _cm_load(day)
-    if r is None:
-        return {"value": "Error", "desc": f"Data error: {err}", "color": RED}
-    w, pcs, kgs, amt = r
-    w = w[w["_grp"].isna()].copy()
-    if w.empty:
-        return {"value": "0 Items", "desc": "No data found", "color": GREY}
-    w["_u"] = w["_item"].str.upper().str.replace(r"\s+", " ", regex=True)
-
-    details, used = [], set()
-
-    def tile_for(title, x, show_item=False):
-        used.update(x.index)
-        y = x.sort_values(amt, ascending=False)
-        rows = [((f"{rr['_grade']} ({rr['_item'].title()})" if show_item else rr["_grade"]),
-                 f"{rr[kgs]:,.1f} Kg | {_cm_amt(rr[amt])}") for _, rr in y.iterrows()]
-        rows.append(("TOTAL", f"{x[kgs].sum():,.1f} Kg | {_cm_amt(x[amt].sum())}"))
-        details.append((f"📦 {title} · Grade-wise", rows))
-        return _cm_tile(title, f"{x[kgs].sum():,.1f} Kg", _cm_amt(x[amt].sum()))
-
-    def column(order):
-        out = []
-        for it in order:
-            x = w[w["_u"] == it]
-            if not x.empty:
-                out.append(tile_for(it, x))
-        return out
-
-    # LEFT column: pehle merged (PU FOAM SHEET + PROFILE SHEET), phir PU FOAM 1st/2nd/3rd
-    left = []
-    xm = w[w["_u"].isin(CM_KGS_MERGE2[1])]
-    if not xm.empty:
-        left.append(tile_for(CM_KGS_MERGE2[0], xm, True))
-
-    pu1 = column(["PU FOAM 1ST GRADE"])
-    if pu1:
-        left += pu1
-    else:
-        # PU FOAM 1ST GRADE ka data nahi hai: khali jagah A GRADE + DC GRADE se bhar do
-        xa = w[w["_u"].isin(CM_KGS_MERGE[1])]
-        if not xa.empty:
-            left.append(tile_for(CM_KGS_MERGE[0], xa, True))
-    left += column(["PU FOAM 2ND GRADE", "PU FOAM 3RD GRADE"])
-
-    right = column(CM_KGS_RIGHT)
-
-    n = max(len(left), len(right))
-    left += [CM_GHOST] * (n - len(left))
-    right += [CM_GHOST] * (n - len(right))
-    tiles = []
-    for a, b in zip(left, right):
-        tiles += [a, b]
-
-    # A GRADE + DC GRADE abhi tak nahi aaya to yahan
-    xa = w[w["_u"].isin(CM_KGS_MERGE[1]) & ~w.index.isin(used)]
-    if not xa.empty:
-        tiles.append(tile_for(CM_KGS_MERGE[0], xa, True))
-
-    rest = w[~w.index.isin(used)]
-    if not rest.empty:
-        order = rest.groupby("_item")[amt].sum().sort_values(ascending=False).index
-        for i in order:
-            tiles.append(tile_for(i, rest[rest["_item"] == i]))
-    if len(tiles) % 2:
-        tiles.append(CM_GHOST)
-
-    return {
-        "value": _cm_amt(w[amt].sum()),
-        "desc": "Kgs categories",
-        "color": BLUE,
-        "metrics": [(f"{w[kgs].sum():,.0f}", "Total Kg"), (_cm_amt(w[amt].sum()), "Total Amt")] + tiles,
-        "details": details,
-    }
 
 
 # Pcs wali categories (Category Mix 1). Baaki sab Kgs wali (Category Mix 2).
@@ -9287,6 +9211,83 @@ def dashboard_body():
         with st.expander(f"⚠ {len(missing)} department links still to be added"):
             for m in missing:
                 st.write(f"- {m}")
+CM_KGS_MERGE2 = ("PU FOAM SHEET + PROFILE SHEET", ["PU FOAM SHEET", "PROFILE SHEET 1ST GRADE"])
+
+
+def category_mix_kgs_card(day):
+    r, err = _cm_load(day)
+    if r is None:
+        return {"value": "Error", "desc": f"Data error: {err}", "color": RED}
+    w, pcs, kgs, amt = r
+    w = w[w["_grp"].isna()].copy()
+    if w.empty:
+        return {"value": "0 Items", "desc": "No data found", "color": GREY}
+    w["_u"] = w["_item"].str.upper().str.replace(r"\s+", " ", regex=True)
+
+    details, used = [], set()
+
+    def tile_for(title, x, show_item=False):
+        used.update(x.index)
+        y = x.sort_values(amt, ascending=False)
+        rows = [((f"{rr['_grade']} ({rr['_item'].title()})" if show_item else rr["_grade"]),
+                 f"{rr[kgs]:,.1f} Kg | {_cm_amt(rr[amt])}") for _, rr in y.iterrows()]
+        rows.append(("TOTAL", f"{x[kgs].sum():,.1f} Kg | {_cm_amt(x[amt].sum())}"))
+        details.append((f"📦 {title} · Grade-wise", rows))
+        return _cm_tile(title, f"{x[kgs].sum():,.1f} Kg", _cm_amt(x[amt].sum()))
+
+    def column(order):
+        out = []
+        for it in order:
+            x = w[w["_u"] == it]
+            if not x.empty:
+                out.append(tile_for(it, x))
+        return out
+
+    # LEFT column: pehle merged (PU FOAM SHEET + PROFILE SHEET), phir PU FOAM 1st/2nd/3rd
+    left = []
+    xm = w[w["_u"].isin(CM_KGS_MERGE2[1])]
+    if not xm.empty:
+        left.append(tile_for(CM_KGS_MERGE2[0], xm, True))
+
+    pu1 = column(["PU FOAM 1ST GRADE"])
+    if pu1:
+        left += pu1
+    else:
+        # PU FOAM 1ST GRADE ka data nahi hai: khali jagah A GRADE + DC GRADE se bhar do
+        xa = w[w["_u"].isin(CM_KGS_MERGE[1])]
+        if not xa.empty:
+            left.append(tile_for(CM_KGS_MERGE[0], xa, True))
+    left += column(["PU FOAM 2ND GRADE", "PU FOAM 3RD GRADE"])
+
+    right = column(CM_KGS_RIGHT)
+
+    n = max(len(left), len(right))
+    left += [CM_GHOST] * (n - len(left))
+    right += [CM_GHOST] * (n - len(right))
+    tiles = []
+    for a, b in zip(left, right):
+        tiles += [a, b]
+
+    # A GRADE + DC GRADE abhi tak nahi aaya to yahan
+    xa = w[w["_u"].isin(CM_KGS_MERGE[1]) & ~w.index.isin(used)]
+    if not xa.empty:
+        tiles.append(tile_for(CM_KGS_MERGE[0], xa, True))
+
+    rest = w[~w.index.isin(used)]
+    if not rest.empty:
+        order = rest.groupby("_item")[amt].sum().sort_values(ascending=False).index
+        for i in order:
+            tiles.append(tile_for(i, rest[rest["_item"] == i]))
+    if len(tiles) % 2:
+        tiles.append(CM_GHOST)
+
+    return {
+        "value": _cm_amt(w[amt].sum()),
+        "desc": "Kgs categories",
+        "color": BLUE,
+        "metrics": [(f"{w[kgs].sum():,.0f}", "Total Kg"), (_cm_amt(w[amt].sum()), "Total Amt")] + tiles,
+        "details": details,
+    }
 
 # 2. Yahan se @st.fragment hata dein
 _chat_slot = st.container()
