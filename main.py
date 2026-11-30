@@ -4961,6 +4961,12 @@ SHEETS = {
         "date_col": "DATE",
         "dayfirst": True,
     },
+"other_chemicals_data": {
+    "type": "gsheet_csv",
+    "url": "https://docs.google.com/spreadsheets/d/e/2PACX-1vTo06apu6WTrFAVCNRKTtYuao4t8bEV59chCtgILocdeXvBdRFN7LsQI9IZmz2xQKNXjy4BDDxEH7Nf/pubhtml",
+    "month_col": "Month",
+    "item_col": "ITEM NAME",
+},
     # D-Shed (Yield ke liye)
     "d_shed": {
         "type": "excel",
@@ -5435,6 +5441,11 @@ KPI_SOURCES = {
     ("foaming", "LB Stock"): {
         "sheet": "lb_stock_data",
         "calc": "lb_stock",
+        "date_label": "as on",
+    },
+("foaming", "Other Chemicals"): {
+        "sheet": "other_chemicals_data",
+        "calc": "other_chemicals_cr",
         "date_label": "as on",
     },
 }
@@ -8464,7 +8475,6 @@ DEPARTMENTS.sort(key=lambda d: DISPLAY_ORDER.index(d["key"]))
 
 # ---- "Not connected" messages for cards that have no data source yet ----
 MISSING_SOURCE.update({
-    ("foaming", "Other Chemicals"): "Other chemicals data source is not connected yet",
     ("purchase", "Consumables"): "Consumables data source is not connected yet",
     ("maint", "Spares"): "Spares data source is not connected yet",
     ("other", "Dollar"): "Dollar data source is not connected yet",
