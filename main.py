@@ -8514,28 +8514,7 @@ def render_kpi(dept_key, idx, title, desc):
                 dates = [datetime.datetime.now(IST).date()]
             if spec.get("calc") == "consumables":
                 dates = [datetime.datetime.now(IST).date()]
-          import calendar
 
-           if spec.get("calc") == "other_chemicals_cr":
-    _today = datetime.datetime.now(IST).date()
-    _month_map = {
-        "january": 1, "february": 2, "march": 3, "april": 4,
-        "may": 5, "june": 6, "july": 7, "august": 8,
-        "september": 9, "october": 10, "november": 11, "december": 12,
-    }
-    _gen_dates = []
-           if "Month" in df.columns:
-        for _m_raw in df["Month"].dropna().astype(str).str.strip().unique():
-            _m_num = _month_map.get(_m_raw.lower())
-            if _m_num:
-                # 2026 ke hisaab se (agar _m_num > _today.month aur _today.year == 2026 to pichhla saal)
-                _yr = _today.year if _m_num <= _today.month else _today.year - 1
-                if (_yr, _m_num) == (_today.year, _today.month):
-                    _gen_dates.append(_today)
-                else:
-                    _last_d = calendar.monthrange(_yr, _m_num)[1]
-                    _gen_dates.append(datetime.date(_yr, _m_num, _last_d))
-    dates = sorted(set(_gen_dates), reverse=True) or [_today]
             # HR: dates sirf wo jin din attendance / OT bhara hai (aaj ki date nahi)
             if str(spec.get("calc", "")).startswith("hr_"):
                 _hd = _hr_dates(df)
