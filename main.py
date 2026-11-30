@@ -8514,7 +8514,7 @@ def render_kpi(dept_key, idx, title, desc):
                 dates = [datetime.datetime.now(IST).date()]
             if spec.get("calc") == "consumables":
                 dates = [datetime.datetime.now(IST).date()]
- import calendar
+          import calendar
 
            if spec.get("calc") == "other_chemicals_cr":
     _today = datetime.datetime.now(IST).date()
