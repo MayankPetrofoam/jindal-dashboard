@@ -4961,11 +4961,10 @@ SHEETS = {
         "date_col": "DATE",
         "dayfirst": True,
     },
-"other_chemicals_data": {
-    "type": "gsheet_csv",
+"other_chemicals": {
     "url": "https://docs.google.com/spreadsheets/d/e/2PACX-1vTo06apu6WTrFAVCNRKTtYuao4t8bEV59chCtgILocdeXvBdRFN7LsQI9IZmz2xQKNXjy4BDDxEH7Nf/pubhtml",
-    "month_col": "Month",
-    "item_col": "ITEM NAME",
+    "worksheet": "Sheet1",  # Apne tab ka exact naam check kar lein
+    "date_col": "Month",    # Yahi missing tha jisse KeyError aa raha tha
 },
     # D-Shed (Yield ke liye)
     "d_shed": {
