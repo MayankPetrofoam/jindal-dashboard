@@ -4962,9 +4962,9 @@ SHEETS = {
         "dayfirst": True,
     },
 "other_chemicals": {
-    "url": "https://docs.google.com/spreadsheets/d/e/2PACX-1vTo06apu6WTrFAVCNRKTtYuao4t8bEV59chCtgILocdeXvBdRFN7LsQI9IZmz2xQKNXjy4BDDxEH7Nf/pubhtml",
-    "worksheet": "Sheet1",  # Apne tab ka exact naam check kar lein
-    "date_col": "Month",    # Yahi missing tha jisse KeyError aa raha tha
+    "url": "https://docs.google.com/spreadsheets/d/e/2PACX-1vTo06apu6WTrFAVCNRKTTyuao4t8bEV59chCtgILocdeXvBdRFN7LsQI9IZmz2xQKNXjy4BDDxEH7Nf/pubhtml",
+    "worksheet": "",       # "Sheet1" hata kar khali rakho (ya apna gid number daalo)
+    "date_col": "Month",
 },
     # D-Shed (Yield ke liye)
     "d_shed": {
