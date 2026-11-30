@@ -9288,6 +9288,57 @@ def category_mix_kgs_card(day):
         "metrics": [(f"{w[kgs].sum():,.0f}", "Total Kg"), (_cm_amt(w[amt].sum()), "Total Amt")] + tiles,
         "details": details,
     }
+# ====================================================================
+# OTHERS: DOLLAR (USD -> INR live rate)
+# ====================================================================
+@st.cache_data(ttl=300, show_spinner=False)
+def _usd_inr_rate():
+    """USD/INR rate. Pehle Yahoo Finance (market ke kareeb live), na chale to open.er-api (daily rate)."""
+    import json as _json
+    # 1) Yahoo Finance
+    try:
+        raw = _http_get("https://query1.finance.yahoo.com/v8/finance/chart/USDINR=X?interval=1d&range=5d")
+        meta = _json.loads(raw.decode("utf-8"))["chart"]["result"][0]["meta"]
+        rate = float(meta["regularMarketPrice"])
+        prev = float(meta.get("chartPreviousClose") or meta.get("previousClose") or rate)
+        ts = datetime.datetime.fromtimestamp(int(meta["regularMarketTime"]), IST)
+        return {"rate": rate, "prev": prev, "time": ts, "src": "Yahoo Finance"}
+    except Exception as exc:
+        log.warning("Yahoo USDINR failed: %s", exc)
+    # 2) Backup: open.er-api.com (din mein ek baar update hota hai)
+    raw = _http_get("https://open.er-api.com/v6/latest/USD")
+    j = _json.loads(raw.decode("utf-8"))
+    rate = float(j["rates"]["INR"])
+    ts = datetime.datetime.fromtimestamp(int(j["time_last_update_unix"]), IST)
+    return {"rate": rate, "prev": None, "time": ts, "src": "ExchangeRate-API (daily)"}
+
+
+def dollar_card(day):
+    try:
+        d = _usd_inr_rate()
+    except Exception as exc:
+        return {"value": "Error", "desc": f"Dollar rate not available: {type(exc).__name__}: {exc}", "color": RED}
+    chg = ""
+    if d["prev"]:
+        diff = d["rate"] - d["prev"]
+        pct = diff / d["prev"] * 100 if d["prev"] else 0.0
+        arrow = "▲" if diff > 0 else ("▼" if diff < 0 else "•")
+        chg = f"{arrow} {diff:+.2f} ({pct:+.2f}%) vs previous close · "
+    return {
+        "value": f"₹ {d['rate']:,.2f}",
+        "desc": f"1 USD = ₹ {d['rate']:,.2f} · {chg}{d['src']} · {d['time']:%d-%b %I:%M %p} IST",
+        "color": BLUE,
+    }
+
+
+_compute_kpi_dollar = compute_kpi
+def compute_kpi(df, spec, day, *a, **k):
+    if spec.get("calc") == "dollar_rate":
+        return dollar_card(day)
+    return _compute_kpi_dollar(df, spec, day, *a, **k)
+
+
+KPI_SOURCES[("other", "Dollar")] = {"sheet": "manual", "calc": "dollar_rate"}
 
 # 2. Yahan se @st.fragment hata dein
 _chat_slot = st.container()
