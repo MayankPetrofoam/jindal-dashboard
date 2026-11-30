@@ -5443,7 +5443,7 @@ KPI_SOURCES = {
         "date_label": "as on",
     },
 ("foaming", "Other Chemicals"): {
-        "sheet": "other_chemicals_data",
+        "sheet": "other_chemicals",
         "calc": "other_chemicals_cr",
         "date_label": "as on",
     },
