@@ -8511,7 +8511,7 @@ def render_kpi(dept_key, idx, title, desc):
                 dates = available_dates(df)
             if spec.get("calc") == "complaints":
                 dates = [datetime.datetime.now(IST).date()]
-            if spec.get("calc") == "consumables":
+            if spec.get("calc") in TALLY_CALCS:
                 dates = [datetime.datetime.now(IST).date()]
 
             # HR: dates sirf wo jin din attendance / OT bhara hai (aaj ki date nahi)
@@ -8645,6 +8645,8 @@ def render_kpi(dept_key, idx, title, desc):
             )
 
             month_dates = [d for d in dates if (d.year, d.month) == chosen_m]
+            if not month_dates and spec.get("calc") in TALLY_CALCS:
+                month_dates = [datetime.date(chosen_m[0], chosen_m[1], 1)]
             if not month_dates and spec.get("calc") == "complaints":
                 _ms, _me = _month_range(datetime.date(chosen_m[0], chosen_m[1], 1))
                 month_dates = [min(_me, datetime.datetime.now(IST).date())]
@@ -8666,12 +8668,12 @@ def render_kpi(dept_key, idx, title, desc):
 
             # Yahan is_min_stock add karna zaroori tha
             hide_date = is_pillow or is_finance or is_foaming or is_min_stock or is_note or (spec.get("calc", "").startswith("sales_") and not spec.get("show_date"))
-            if spec.get("calc") == "complaints":
+            if spec.get("calc") == "complaints" or spec.get("calc") in TALLY_CALCS:
                 hide_date = True
 
             if hide_date:
                 chosen = month_dates[0]
-                date_label = f"Full Month ({chosen.strftime('%b-%Y')})" if is_pillow or is_note or spec.get("calc", "").startswith("sales_") else "As on date"
+                date_label = f"Full Month ({chosen.strftime('%b-%Y')})" if is_pillow or is_note or spec.get("calc") in TALLY_CALCS or spec.get("calc", "").startswith("sales_") else "As on date"
             else:
                 # Set default local date to Global Date if it exists in this card's dates
                 default_d_idx = 0
@@ -9349,6 +9351,241 @@ def compute_kpi(df, spec, day, *a, **k):
 
 
 KPI_SOURCES[("other", "Dollar")] = {"sheet": "manual", "calc": "dollar_rate"}
+# ====================================================================
+# ADD-ON: TALLY-STOCK CARDS (Other Chemicals, Consumables, Packaging Material, Inventory Others)
+#   Sheet format (Tally export): GROUP | ITEM NAME | MONTH | Dr/Cr | OPN.QTY | RECD.QTY | ISSD.QTY | SOLD.QTY | Dr/Cr | CLS.QTY | ...
+#   Month wise data (MONTH column = May, June, ... ). Card = selected month ka CLS.QTY (balance) sum.
+# ====================================================================
+# >>>>>>>> YAHAN APNI GOOGLE SHEET KA LINK PASTE KARO (Publish to web wala link ya normal share link) <<<<<<<<
+# "worksheet" = tab ka gid number (sheet ke address mein #gid=XXXX). Pehli tab ke liye "0".
+SHEETS["other_chemicals"] = {
+    "type": "gcsv",
+    "url": "https://docs.google.com/spreadsheets/d/e/2PACX-1vTo06apu6WTrFAVCNRKTtYuao4t8bEV59chCtgILocdeXvBdRFN7LsQI9IZmz2xQKNXjy4BDDxEH7Nf/pubhtml",
+    "worksheet": "0",
+}
+SHEETS["consumables_data"] = {
+    "type": "gcsv",
+    "url": "https://docs.google.com/spreadsheets/d/e/2PACX-1vQv_A1h5-TgkmgvXUZqZask1CC4PnhLlPdu6ajE48Nfx7Q0GbvrRSFF10bYqYwuxOjQkdrbe74wwWW6/pubhtml",
+    "worksheet": "0",
+}
+SHEETS["packaging_data"] = {          # INVENTORY > Packaging Material
+    "type": "gcsv",
+    "url": "",                         # <-- PASTE LINK HERE
+    "worksheet": "0",
+}
+SHEETS["inv_others_data"] = {         # INVENTORY > Others
+    "type": "gcsv",
+    "url": "",                         # <-- PASTE LINK HERE
+    "worksheet": "0",
+}
+
+TALLY_CALCS = ("consumables", "other_chemicals_cr", "tally_pkg", "tally_oth")
+
+
+@st.cache_data(ttl=REFRESH_SECONDS - 5, show_spinner=False)
+def _fetch_gcsv_cached(url, gid):
+    """Google Sheet ko seedha CSV ki tarah padhta hai. Header row = jis row mein 'ITEM NAME' likha ho."""
+    gid = str(gid) if str(gid).isdigit() else "0"
+    if "/spreadsheets/d/e/" in url:                      # Publish to web link
+        csv_url = f"{url.split('/pub')[0]}/pub?output=csv&gid={gid}"
+    else:                                                # normal share link
+        m = re.search(r"gid=(\d+)", url)
+        csv_url = f"https://docs.google.com/spreadsheets/d/{sheet_id(url)}/export?format=csv&gid={m.group(1) if m else gid}"
+    data = _http_get(csv_url)
+    if data.lstrip()[:1] == b"<":
+        raise PermissionError("Google ne data nahi diya. Sheet ko 'Publish to web' karo (ya 'Anyone with the link - Viewer') aur gid check karo.")
+    rows = list(csv.reader(io.StringIO(data.decode("utf-8-sig", errors="replace"))))
+    hdr = next((i for i, r in enumerate(rows) if any(str(c).strip().upper() == "ITEM NAME" for c in r)), 0)
+    df = _frame_from_rows(rows[hdr:])
+    df["_date"] = datetime.datetime.now(IST).date()
+    return df, datetime.datetime.now(IST)
+
+
+_get_sheet_orig = get_sheet
+def get_sheet(name):
+    cfg = SHEETS.get(name) if isinstance(name, str) else None
+    if not (cfg and cfg.get("type") == "gcsv"):
+        return _get_sheet_orig(name)
+    url = (cfg.get("url") or "").strip()
+    if not url:
+        return None, f"Google Sheet link missing: SHEETS['{name}']['url'] mein link paste karo", None
+    errors = st.session_state.setdefault("_errors", {})
+    good = st.session_state.setdefault("_last_good", {})
+    try:
+        df, fetched = _fetch_gcsv_cached(url, cfg.get("worksheet", "0"))
+        good[name] = (df, fetched)
+        errors.pop(name, None)
+        return df, None, fetched
+    except Exception as exc:
+        msg = f"{type(exc).__name__}: {exc}"
+        errors[name] = msg
+        if name in good:
+            return good[name][0], msg, good[name][1]
+        return None, msg, None
+
+
+def _tally_prepare(df):
+    cols = [c for c in df.columns if not str(c).startswith("_")]
+    norm = lambda s: re.sub(r"[^A-Z]", "", str(s).upper())
+    pick = lambda k: next((c for c in cols if norm(c) == k), None)
+    c_item, c_mon, c_cls = pick("ITEMNAME"), pick("MONTH"), pick("CLSQTY")
+    c_opn, c_rec, c_iss = pick("OPNQTY"), pick("RECDQTY"), pick("ISSDQTY")
+    if not (c_item and c_mon and c_cls):
+        raise DataError(f"ITEM NAME / MONTH / CLS.QTY column not found. Columns: {cols}")
+    i_cls = cols.index(c_cls)
+    c_dc = cols[i_cls - 1] if i_cls > 0 else None          # CLS.QTY se pehle wala Dr/Cr column
+    n = lambda c: _num(df[c]).fillna(0.0) if c else 0.0
+    w = pd.DataFrame({
+        "item": df[c_item].astype(str).str.strip().str.upper().str.replace(r"\s+", " ", regex=True),
+        "m": df[c_mon].map(_bal_month_no),
+        "opn": n(c_opn), "rec": n(c_rec), "iss": n(c_iss), "cls": n(c_cls),
+        "cr": df[c_dc].astype(str).str.strip().str.upper().eq("CR") if c_dc else False,
+    })
+    w = w[w["m"].notna() & ~w["item"].isin(["", "NAN", "NONE"])].copy()
+    w["m"] = w["m"].astype(int)
+    w["cls"] = w["cls"].where(~w["cr"], -w["cls"])           # Cr = negative balance
+    return w
+
+
+def _tally_month(w, day):
+    """Selected month ka data. Us month ka data sheet mein na ho to sabse naya month. -> (frame, month_no, note)"""
+    avail = sorted(set(w["m"]), key=lambda m: (m - 4) % 12)
+    if day.month in avail:
+        return w[w["m"] == day.month], day.month, ""
+    last = avail[-1]
+    return w[w["m"] == last], last, f"{day:%b} ka data sheet mein abhi nahi hai - {datetime.date(2000, last, 1):%b} ka dikha raha hoon"
+
+
+def _tn(v):
+    s = f"{v:,.2f}".rstrip("0").rstrip(".")
+    return s or "0"
+
+
+def _tally_row(r):
+    return (r["item"].title(), f"Cls {_tn(r['cls'])}{' Cr' if r['cr'] else ''} | Opn {_tn(r['opn'])} | Recd {_tn(r['rec'])} | Issd {_tn(r['iss'])}")
+
+
+def _tally_card(df, day, label):
+    """Generic Tally stock card: Active items, issued items, Cr alert + poori item list (View Full Details)."""
+    try:
+        w = _tally_prepare(df)
+    except DataError as e:
+        return {"value": "Config error", "desc": str(e), "color": RED}
+    if w.empty:
+        return {"value": "0 Items", "desc": "No data in sheet", "color": GREY}
+    f, m, note = _tally_month(w, day)
+    f = f.groupby("item", as_index=False).agg(opn=("opn", "sum"), rec=("rec", "sum"), iss=("iss", "sum"),
+                                               cls=("cls", "sum"), cr=("cr", "max"))
+    mon = datetime.date(2000, m, 1).strftime("%B")
+    act = f[f["cls"] > 0].sort_values("cls", ascending=False)
+    n_iss, n_rec = int((f["iss"] > 0).sum()), int((f["rec"] > 0).sum())
+    neg = f[(f["cls"] < 0) | f["cr"]]
+    idle = f[(f["opn"] == 0) & (f["rec"] == 0) & (f["iss"] == 0) & (f["cls"] == 0)]
+    moved_zero = f[(f["cls"] == 0) & ~f.index.isin(idle.index)]
+    details = [
+        (f"📊 Summary · {mon}", [
+            ("Total items listed", f"{len(f)}"), ("Active stock items (Cls > 0)", f"{len(act)}"),
+            ("Items issued in month", f"{n_iss}"), ("Items received in month", f"{n_rec}"),
+            ("Cr / negative balance items", f"{len(neg)}")]),
+        (f"✅ Active stock · {len(act)} items", [_tally_row(r) for _, r in act.iterrows()] or [("None", "-")]),
+    ]
+    if len(neg):
+        details.append((f"⚠ Cr / Negative balance · {len(neg)} items", [_tally_row(r) for _, r in neg.iterrows()]))
+    if len(moved_zero):
+        details.append((f"⭕ Used up (Cls = 0) · {len(moved_zero)} items", [_tally_row(r) for _, r in moved_zero.iterrows()]))
+    if len(idle):
+        details.append((f"💤 No activity this month · {len(idle)} items", [(r["item"].title(), "-") for _, r in idle.iterrows()]))
+    return {
+        "value": f"{len(act)} Active Items",
+        "desc": (note + " · " if note else "") + f"{label} · {mon}",
+        "color": AMBER if note else (RED if len(neg) else BLUE),
+        "metrics": [(f"{len(act)}", "Active Items"), (f"{n_iss}", "Issued in Month"),
+                    (f"{n_rec}", "Received"), (f"{len(neg)}", "Cr / Negative")],
+        "sections": [(f"📌 {mon}", [("Active Items", f"{len(act)}"), ("Issued in Month", f"{n_iss} items")])],
+        "details": details,
+    }
+
+
+def consumables_card(df, day):                  # purana function replace
+    return _tally_card(df, day, "Consumables")
+
+
+# ---------------- OTHER CHEMICALS: boxes = balance (CLS.QTY) sum ----------------
+OC_BOXES = [
+    ("POLYOL MEMORY (MDI BASE)", lambda i: i == "POLYOL MEMORY (MDI BASE)"),
+    ("POLYOL LATEX",             lambda i: i == "POLYOL PU LATEX"),
+    ("POLYOL MEMORY 250 HO",     lambda i: i == "POLYOL MEM. BOX 250 HO"),
+    ("MDI LATEX",                lambda i: i == "MDI LATEX"),
+    ("MCL",                      lambda i: i.startswith("MCL")),
+    ("SILICON (ALL)",            lambda i: i.startswith("SILICON")),
+    ("COLOURS (ALL)",            lambda i: i.startswith("COLOUR")),
+]
+
+
+def other_chemicals_card(df, day):
+    try:
+        w = _tally_prepare(df)
+    except DataError as e:
+        return {"value": "Config error", "desc": str(e), "color": RED}
+    if w.empty:
+        return {"value": "0 Items", "desc": "No data in sheet", "color": GREY}
+    f, m, note = _tally_month(w, day)
+    f = f.groupby("item", as_index=False).agg(opn=("opn", "sum"), rec=("rec", "sum"), iss=("iss", "sum"),
+                                               cls=("cls", "sum"), cr=("cr", "max"))
+    mon = datetime.date(2000, m, 1).strftime("%B")
+    tiles, details, used = [], [], set()
+    for name, fn in OC_BOXES:
+        g = f[f["item"].map(fn)]
+        used.update(g.index)
+        tot = float(g["cls"].sum())
+        n_act = int((g["cls"] > 0).sum())
+        tiles.append(_cm_tile(name, f"{tot:,.0f} Kg", f"{n_act} items"))
+        rows = [_tally_row(r) for _, r in g.sort_values("cls", ascending=False).iterrows()
+                if r["opn"] or r["rec"] or r["iss"] or r["cls"]]
+        rows.append(("TOTAL BALANCE", f"{tot:,.1f} Kg"))
+        details.append((f"📦 {name} · {tot:,.0f} Kg", rows))
+    rest = f[~f.index.isin(used)]
+    rrows = [_tally_row(r) for _, r in rest.sort_values("cls", ascending=False).iterrows()
+             if r["opn"] or r["rec"] or r["iss"] or r["cls"]]
+    if rrows:
+        details.append((f"➕ Other items (not in boxes) · {len(rrows)} items", rrows))
+    if len(tiles) % 2:
+        tiles.append(CM_GHOST)
+    return {
+        "value": f"{len(OC_BOXES)} groups",
+        "desc": (note + " · " if note else "") + f"Balance Qty (CLS.QTY) · {mon}",
+        "color": AMBER if note else BLUE,
+        "metrics": [(f"{f[f['item'].map(lambda i: any(fn(i) for _n, fn in OC_BOXES))]['cls'].sum():,.0f}", "Total Kg"),
+                    (f"{len(f[f['cls'] > 0])}", "Active Items")] + tiles,
+        "details": details,
+    }
+
+
+_compute_kpi_tally = compute_kpi
+def compute_kpi(df, spec, day, *a, **k):
+    c = spec.get("calc")
+    if c == "other_chemicals_cr":
+        return other_chemicals_card(df, day)
+    if c == "consumables":
+        return _tally_card(df, day, "Consumables")
+    if c == "tally_pkg":
+        return _tally_card(df, day, "Packaging Material")
+    if c == "tally_oth":
+        return _tally_card(df, day, "Inventory - Others")
+    return _compute_kpi_tally(df, spec, day, *a, **k)
+
+
+# ---- INVENTORY: 2 naye cards ----
+_dept_by_key("inventory")["kpis"].extend([
+    ("Packaging Material", "Packaging stock (month wise)"),
+    ("Others", "Other inventory items (month wise)"),
+])
+KPI_SOURCES[("inventory", "Packaging Material")] = {"sheet": "packaging_data", "calc": "tally_pkg"}
+KPI_SOURCES[("inventory", "Others")] = {"sheet": "inv_others_data", "calc": "tally_oth"}
+MISSING_SOURCE.update({
+    ("inventory", "Packaging Material"): "Packaging sheet link not added yet",
+    ("inventory", "Others"): "Others sheet link not added yet",
+})
 
 # 2. Yahan se @st.fragment hata dein
 _chat_slot = st.container()
