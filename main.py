@@ -9463,7 +9463,7 @@ def _tally_month(w, day):
     if day.month in avail:
         return w[w["m"] == day.month], day.month, ""
     last = avail[-1]
-    return w[w["m"] == last], last, f"{day:%b} ka data sheet mein abhi nahi hai - {datetime.date(2000, last, 1):%b} ka dikha raha hoon"
+    return w[w["m"] == last], last, f"{day:%b} data is not available in the sheet yet - showing {datetime.date(2000, last, 1):%b} data"
 
 
 def _tn(v):
