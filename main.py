@@ -8452,7 +8452,7 @@ def _dept_by_key(key):
     return next(d for d in DEPARTMENTS if d["key"] == key)
 
 _dept_by_key("foaming")["kpis"].append(("Other Chemicals", "Other chemicals stock"))
-_dept_by_key("purchase")["kpis"].append(("Consumables", "Consumables purchase / stock"))
+#---_dept_by_key("purchase")["kpis"].append(("Consumables", "Consumables purchase / stock")) ------
 _dept_by_key("maint")["kpis"].append(("Spares", "Spare parts"))
 _dept_by_key("hr")["kpis"].extend([
     ("Opening Pending", "Open positions not yet joined"),
@@ -9586,13 +9586,18 @@ def compute_kpi(df, spec, day, *a, **k):
 
 
 # ---- INVENTORY: 2 naye cards ----
+# ---- INVENTORY: Consumables (Purchase se shift) + 2 naye cards ----
 _dept_by_key("inventory")["kpis"].extend([
+    ("Consumables", "Consumables purchase / stock"),
     ("Packaging Material", "Packaging stock (month wise)"),
     ("Others", "Other inventory items (month wise)"),
 ])
+KPI_SOURCES[("inventory", "Consumables")] = KPI_SOURCES.get(
+    ("purchase", "Consumables"), {"sheet": "consumables_data", "calc": "consumables"})
 KPI_SOURCES[("inventory", "Packaging Material")] = {"sheet": "packaging_data", "calc": "tally_pkg"}
 KPI_SOURCES[("inventory", "Others")] = {"sheet": "inv_others_data", "calc": "tally_oth"}
 MISSING_SOURCE.update({
+    ("inventory", "Consumables"): "Consumables data source is not connected yet",
     ("inventory", "Packaging Material"): "Packaging sheet link not added yet",
     ("inventory", "Others"): "Others sheet link not added yet",
 })
