@@ -1115,8 +1115,7 @@ def _direct_url(url):
         return url + ("&" if "?" in url else "?") + "download=1"
     return url
 
-
-@st.cache_data(ttl=30, show_spinner=False)
+@st.cache_data(ttl=REFRESH_SECONDS - 5, show_spinner=False)
 def _fetch_excel_cached(url, sheet_name, date_col, dayfirst, static=False):
     if re.match(r"^https?://", url or ""):
         data = _http_get(_direct_url(url))
@@ -9111,7 +9110,7 @@ def render_chatbot():
     """Sidebar AI assistant that answers from the numbers currently shown on the dashboard cards."""
     with _chat_slot.expander("🤖 Dashboard Assistant", expanded=True):
         st.markdown("### 🤖 Dashboard Assistant")
-        key = st.secrets.get("ANTHROPIC_API_KEY", "") if hasattr(st, "secrets") else ""
+        key = str(st.secrets.get("ANTHROPIC_API_KEY", "")).strip().strip('"').strip("'") if hasattr(st, "secrets") else ""
         if not key:
             st.info("Add ANTHROPIC_API_KEY in app Secrets to enable the assistant.")
             return
@@ -9215,8 +9214,9 @@ def dashboard_body():
         for name, msg in errors.items():
             st.error(f"Could not refresh '{name}': {msg}. Showing last good data if any.")
 
-    render_diagnostics()
-    render_explorer()
+    if st.checkbox("🛠 Show Diagnostics & Sheet Explorer (slow, sirf check karne ke liye)", value=False, key="show_diag"):
+        render_diagnostics()
+        render_explorer()
 
     missing = [f"{d['name']}: {label}" for d in DEPARTMENTS for label, url in d["links"] if not url]
     if missing:
@@ -9428,7 +9428,8 @@ def _tally_prepare(df):
     cols = [c for c in df.columns if not str(c).startswith("_")]
     norm = lambda s: re.sub(r"[^A-Z]", "", str(s).upper())
     pick = lambda k: next((c for c in cols if norm(c) == k), None)
-    c_item, c_mon, c_cls = pick("ITEMNAME"), pick("MONTH"), pick("CLSQTY")
+    c_item, c_mon = pick("ITEMNAME"), pick("MONTH")
+    c_cls = pick("CLSQTY") or pick("BALANCEQTY") or pick("BALQTY")
     c_opn, c_rec, c_iss = pick("OPNQTY"), pick("RECDQTY"), pick("ISSDQTY")
     if not (c_item and c_mon and c_cls):
         raise DataError(f"ITEM NAME / MONTH / CLS.QTY column not found. Columns: {cols}")
