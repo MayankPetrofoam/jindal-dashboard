@@ -648,6 +648,15 @@ def prepare(df, date_col, dayfirst=True, ffill_cols=(), anchor=None, extra_date_
     out = out.sort_values(["_date"] + (["_grp"] if "_grp" in out.columns else []), kind="stable")
     out.attrs["bad_dates"] = bad
     return out
+def get_latest_sheet_date(dfs_list):
+    """Find Out the latest date from all the data frames."""
+    all_dates = []
+    for df in dfs_list:
+        if df is not None and not df.empty and "_date" in df.columns:
+            valid = [d for d in df["_date"].dropna() if isinstance(d, datetime.date) and d <= datetime.datetime.now(IST).date()]
+            if valid:
+                all_dates.append(max(valid))
+    return max(all_dates) if all_dates else (datetime.datetime.now(IST).date() - datetime.timedelta(days=1))
 
 
 def available_dates(df):
