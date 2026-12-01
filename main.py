@@ -9601,6 +9601,78 @@ MISSING_SOURCE.update({
     ("inventory", "Packaging Material"): "Packaging sheet link not added yet",
     ("inventory", "Others"): "Others sheet link not added yet",
 })
+# ---------------- INVENTORY > DEAD STOCK (FG): 2 boxes = PEELING ROLL / MOULDED ----------------
+SHEETS["dead_stock_fg"] = {
+    "type": "gcsv",
+    "url": "https://docs.google.com/spreadsheets/d/e/2PACX-1vR34xGwq3oWriabQxffcFsMn1UYz5rSPxSb-x2l3GdPn_lHd9nY1IBrHmYo5jA_Avaef3hZ1AI2zJaN/pubhtml",                  # <-- YAHAN apni Dead Stock Google Sheet ka link paste karo
+    "worksheet": "857570129",         
+}
+TALLY_CALCS = TALLY_CALCS + ("dead_stock_fg",)      # month-wise dropdown ke liye
+
+
+def dead_stock_fg_card(df, day):
+    cols = [c for c in df.columns if not str(c).startswith("_")]
+    nm = lambda s: re.sub(r"[^A-Z]", "", str(s).upper())
+    pick = lambda k: next((c for c in cols if nm(c) == k), None)
+    c_m, c_item = pick("MONTH"), pick("ITEMNAME")
+    c_bdl, c_pcs, c_wt, c_gr = pick("BUNDLE"), pick("SHEETS"), pick("WEIGHT"), pick("GRADE")
+    if not (c_m and c_item and c_pcs):
+        return {"value": "Config error", "desc": f"MONTH / ITEM NAME / SHEETS column not found. Columns: {cols}", "color": RED}
+    w = pd.DataFrame({
+        "m": df[c_m].map(_bal_month_no),
+        "item": df[c_item].astype(str).str.strip().str.upper(),
+        "bdl": df[c_bdl].astype(str).str.strip() if c_bdl else "",
+        "grade": df[c_gr].astype(str).str.strip() if c_gr else "",
+        "pcs": _num(df[c_pcs]).fillna(0.0),
+        "kg": _num(df[c_wt]).fillna(0.0) if c_wt else 0.0,
+    })
+    w = w[w["m"].notna() & ~w["item"].isin(["", "NAN", "NONE"])].copy()
+    if w.empty:
+        return {"value": "0 Items", "desc": "No dead stock", "color": BLUE}
+    w["m"] = w["m"].astype(int)
+    f, m, note = _tally_month(w, day)
+    mon = datetime.date(2000, m, 1).strftime("%B")
+
+    tiles, details = [], []
+    for name in ("PEELING ROLL", "MOULDED"):
+        g = f[f["item"] == name]
+        nb, pcs, kg = len(g), float(g["pcs"].sum()), float(g["kg"].sum())
+        kg_txt = f"{kg:,.1f} Kg" if kg > 0 else "- Kg"
+        tiles.append(_cm_tile(name, f"{nb:,} Bundles", f"{pcs:,.0f} Pcs", kg_txt))
+        rows = []
+        for gr, gg in g.groupby("grade"):
+            rows.append((f"Grade: {gr or '-'}",
+                         f"{len(gg)} Bdl | {gg['pcs'].sum():,.0f} Pcs | {gg['kg'].sum():,.1f} Kg"))
+        rows.append(("TOTAL", f"{nb} Bdl | {pcs:,.0f} Pcs | {kg:,.1f} Kg"))
+        for _, r in g.iterrows():
+            rows.append((r["bdl"] or "(no bundle no.)",
+                         f"{r['pcs']:,.0f} Pcs | {r['kg']:,.1f} Kg | {r['grade'] or '-'}"))
+        details.append((f"📦 {name} · {nb} bundles · {pcs:,.0f} Pcs", rows))
+    rest = f[~f["item"].isin(["PEELING ROLL", "MOULDED"])]
+    if len(rest):
+        details.append((f"➕ Other items · {len(rest)} bundles", [
+            (f"{r['item'].title()} {r['bdl']}", f"{r['pcs']:,.0f} Pcs | {r['kg']:,.1f} Kg") for _, r in rest.iterrows()]))
+
+    tb, tp, tk = len(f), float(f["pcs"].sum()), float(f["kg"].sum())
+    return {
+        "value": f"{tb:,} Bundles",
+        "desc": (note + " · " if note else "") + f"Dead stock (FG) · {mon}",
+        "color": AMBER if note else BLUE,
+        "metrics": [(f"{tb:,}", "Total Bundles"), (f"{tp:,.0f}", "Total Pcs")] + tiles,
+        "details": details,
+    }
+
+
+_compute_kpi_ds = compute_kpi
+def compute_kpi(df, spec, day, *a, **k):
+    if spec.get("calc") == "dead_stock_fg":
+        return dead_stock_fg_card(df, day)
+    return _compute_kpi_ds(df, spec, day, *a, **k)
+
+
+# NOW DEAD STOCK DATA WILL BE MOVE WITH A NEW SHEET, OLD DATA WILL REMAIN SAME
+KPI_SOURCES[("inventory", "Dead Stock (Value & Qty)")] = {"sheet": "dead_stock_fg", "calc": "dead_stock_fg"}
+MISSING_SOURCE[("inventory", "Dead Stock (Value & Qty)")] = "Dead stock sheet link not added yet"
 
 # 2. Yahan se @st.fragment hata dein
 _chat_slot = st.container()
