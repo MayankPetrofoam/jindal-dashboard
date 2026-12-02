@@ -422,7 +422,15 @@ st.markdown(
 )
 
 st.markdown('<div class="global-panel"><div><div class="global-panel-title">🌍 Global Dashboard Controls</div><div class="global-panel-sub">Change date/month here to update all KPIs at once. (Individual cards have their own controls below).</div></div></div>', unsafe_allow_html=True)
-
+def _reset_card_pickers():
+    """When the global date/month changes, forget each card's own month/date choice."""
+    for _k in list(st.session_state.keys()):
+        _ks = str(_k)
+        if _ks.endswith("_m") or _ks.endswith("_v2"):
+            try:
+                del st.session_state[_k]
+            except Exception:
+                pass
 gcol1, gcol2, _ = st.columns([2, 2, 4], gap="medium")
 
 with gcol1:
@@ -454,6 +462,7 @@ if new_month != st.session_state.global_month:
     st.session_state.global_month = new_month
     # Naya month change hua -> Date ko us month ki 1st date (ya aaj ki date) par set karo
     st.session_state.global_date = datetime.date(new_month[0], new_month[1], 1)
+    _reset_card_pickers() 
     st.rerun()
 
 # Logic: Agar Date change hui hai
@@ -462,6 +471,7 @@ if new_date != st.session_state.global_date:
     # Agar user ne aisi date chuni hai jo current month mein nahi hai, toh month ko auto-update kar do
     if (new_date.year, new_date.month) != st.session_state.global_month:
         st.session_state.global_month = (new_date.year, new_date.month)
+    _reset_card_pickers()
     st.rerun()
 
 if new_month != st.session_state.global_month:
