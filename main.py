@@ -4462,7 +4462,6 @@ def compute_kpi(df, spec, day):
     if calc == "min_stock":
         # 1. Columns ke naam clean karein (spaces hatayein aur capital karein)
         df.columns = [str(c).strip().upper() for c in df.columns]
-        df.rename(columns={"STATUS": "STOCK HEALTH"}, inplace=True)
         
         # 2. Check karein ki zaroori columns hain ya nahi
         required = ["ITEM NAME", "STATUS", "STOCK GROUP", "MIN BAL QTY", "CURRENT QTY"]
