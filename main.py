@@ -9733,24 +9733,13 @@ def render_chatbot():
                       "DASHBOARD DATA:\n" + snap)
             contents = [{"role": "user" if r == "user" else "model", "parts": [{"text": t}]}
                         for r, t in hist[-10:]]
-            try:
-                import json as _json
-                body = _json.dumps({
-                    "system_instruction": {"parts": [{"text": system}]},
-                    "contents": contents,
-                    "generationConfig": {"maxOutputTokens": 600, "temperature": 0.2},
-                }).encode("utf-8")
-                req = urllib.request.Request(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                    data=body,
-                    headers={"x-goog-api-key": key, "content-type": "application/json"})
-                with urllib.request.urlopen(req, timeout=60) as resp:
-                    data = _json.loads(resp.read().decode("utf-8"))
-                ans = data["candidates"][0]["content"]["parts"][0]["text"]
-            except urllib.error.HTTPError as exc:
-                ans = f"Assistant error: HTTP {exc.code} {exc.read().decode('utf-8', 'ignore')[:200]}"
-            except Exception as exc:
-                ans = f"Assistant error: {type(exc).__name__}: {exc}"
+            payload = {
+                "system_instruction": {"parts": [{"text": system}]},
+                "contents": contents,
+                "generationConfig": {"maxOutputTokens": 600, "temperature": 0.2},
+            }
+            models = list(dict.fromkeys([model, "gemini-2.5-flash", "gemini-2.5-flash-lite"]))
+            ans = _gemini_ask(key, models, payload)
             hist.append(("assistant", ans))
             box.chat_message("assistant").write(ans)
 
