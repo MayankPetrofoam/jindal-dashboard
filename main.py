@@ -4462,9 +4462,10 @@ def compute_kpi(df, spec, day):
     if calc == "min_stock":
         # 1. Columns ke naam clean karein (spaces hatayein aur capital karein)
         df.columns = [str(c).strip().upper() for c in df.columns]
+        df.rename(columns={"STATUS": "STOCK HEALTH"}, inplace=True)
         
         # 2. Check karein ki zaroori columns hain ya nahi
-        required = ["ITEM NAME", "STOCK HEALTH", "STOCK GROUP", "MIN BAL QTY", "CURRENT QTY"]
+        required = ["ITEM NAME", "STATUS", "STOCK GROUP", "MIN BAL QTY", "CURRENT QTY"]
         missing = [c for c in required if c not in df.columns]
         
         if missing:
@@ -4476,7 +4477,7 @@ def compute_kpi(df, spec, day):
 
         # 3. Data clean karein
         item = df["ITEM NAME"].astype(str).str.strip()
-        status = df["STOCK HEALTH"].astype(str).str.strip().str.lower()
+        status = df["STATUS"].astype(str).str.strip().str.lower()
         group = df["STOCK GROUP"].astype(str).str.strip()
         
         # 4. Sirf woh items filter karein jo 'Below minimum' ya 'Out of stock' hain
@@ -4504,7 +4505,7 @@ def compute_kpi(df, spec, day):
                 # Numbers nikalna
                 cur_qty = _num(pd.Series([r["CURRENT QTY"]])).iloc[0]
                 min_qty = _num(pd.Series([r["MIN BAL QTY"]])).iloc[0]
-                sts = str(r["STOCK HEALTH"]).strip().lower()
+                sts = str(r["STATUS"]).strip().lower()
                 
                 # Status text aur color decide karna
                 if "out" in sts:
