@@ -9696,7 +9696,7 @@ def render_chatbot():
         key = str(st.secrets.get("GEMINI_API_KEY", "")).strip().strip('"').strip("'") if hasattr(st, "secrets") else ""
         model = str(st.secrets.get("GEMINI_MODEL", "gemini-2.5-flash")).strip() if hasattr(st, "secrets") else "gemini-2.5-flash"
         if len(key) < 20:
-            st.info("Secrets mein GEMINI_API_KEY daalo (free key: aistudio.google.com).")
+            st.info("Add GEMINI_API_KEY in app Secrets (free key: aistudio.google.com).")
             return
         hist = st.session_state.setdefault("_chat", [])
         if hist and st.button("Clear chat", key="_chat_clear"):
@@ -9819,10 +9819,10 @@ def render_top_problems(slot, top_n=5):
         html = "".join(row(t, *v) for t, v in items[:top_n])
         st.markdown(f'<div style="padding:10px 14px;border:1px solid #fecaca;background:#fff7f7;'
                     f'border-radius:10px;margin:8px 0;"><div style="font-weight:900;color:#7f1d1d;'
-                    f'margin-bottom:4px;">🚨 AAJ KI TOP {min(top_n, len(items))} PROBLEMS '
+                    f'margin-bottom:4px;">🚨 TOP {min(top_n, len(items))} PROBLEMS '
                     f'({len(items)} alerts total)</div>{html}</div>', unsafe_allow_html=True)
         if len(items) > top_n:
-            with st.expander(f"Baaki {len(items) - top_n} alerts dekho"):
+            with st.expander(f"Show remaining {len(items) - top_n} alerts"):
                 st.markdown("".join(row(t, *v) for t, v in items[top_n:]), unsafe_allow_html=True)
 
 # 2. Yahan se @st.fragment hata dein
