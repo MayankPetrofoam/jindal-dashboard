@@ -9160,6 +9160,30 @@ def render_chatbot():
         if st.button("Clear chat"):
             st.session_state["_chat"] = []
             st.rerun()
+def _gemini_ask(key, models, payload, tries=3):
+    """Try each model in turn; retry on temporary errors (429/500/503)."""
+    import json as _json, time as _time
+    last = ""
+    for mdl in models:
+        for attempt in range(tries):
+            try:
+                req = urllib.request.Request(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent",
+                    data=_json.dumps(payload).encode("utf-8"),
+                    headers={"x-goog-api-key": key, "content-type": "application/json"})
+                with urllib.request.urlopen(req, timeout=60) as resp:
+                    data = _json.loads(resp.read().decode("utf-8"))
+                return data["candidates"][0]["content"]["parts"][0]["text"]
+            except urllib.error.HTTPError as exc:
+                last = f"HTTP {exc.code}"
+                if exc.code in (429, 500, 503):
+                    _time.sleep(2 * (attempt + 1))
+                    continue
+                return f"Assistant error: HTTP {exc.code} {exc.read().decode('utf-8', 'ignore')[:200]}"
+            except Exception as exc:
+                last = f"{type(exc).__name__}: {exc}"
+                break
+    return f"The assistant is busy right now ({last}). Please try again in a minute."
 @st.fragment
 def render_chatbot():
     """AI assistant. Runs as a fragment so only this box refreshes, not the whole dashboard."""
@@ -9185,20 +9209,13 @@ def render_chatbot():
                       "Reply in the same language the user writes in. Keep answers short.\n\n"
                       "DASHBOARD DATA:\n" + snap)
             msgs = [{"role": r if r == "user" else "assistant", "content": t} for r, t in hist[-10:]]
-            try:
-                import json as _json
-                body = _json.dumps({"model": "claude-sonnet-5-5", "max_tokens": 500,
-                                    "system": system, "messages": msgs}).encode("utf-8")
-                req = urllib.request.Request(
-                    "https://api.anthropic.com/v1/messages", data=body,
-                    headers={"x-api-key": key, "anthropic-version": "2023-06-01",
-                             "content-type": "application/json"})
-                with urllib.request.urlopen(req, timeout=60) as resp:
-                    ans = _json.loads(resp.read().decode("utf-8"))["content"][0]["text"]
-            except urllib.error.HTTPError as exc:
-                ans = f"Assistant error: HTTP {exc.code} {exc.read().decode('utf-8', 'ignore')[:200]}"
-            except Exception as exc:
-                ans = f"Assistant error: {type(exc).__name__}: {exc}"
+            payload = {
+                "system_instruction": {"parts": [{"text": system}]},
+                "contents": contents,
+                "generationConfig": {"maxOutputTokens": 600, "temperature": 0.2},
+            }
+            models = list(dict.fromkeys([model, "gemini-2.5-flash", "gemini-2.5-flash-lite"]))
+            ans = _gemini_ask(key, models, payload)
             hist.append(("assistant", ans))
             box.chat_message("assistant").write(ans)
 def dashboard_body():
