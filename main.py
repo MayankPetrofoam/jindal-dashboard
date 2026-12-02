@@ -9846,6 +9846,140 @@ def render_top_problems(slot, top_n=5):
                 st.markdown("".join(row(t, *v) for t, v in items[top_n:]), unsafe_allow_html=True)
 
 # 2. Yahan se @st.fragment hata dein
+# ====================================================================
+# ADD-ON (additive): SAFETY cards  ->  "Unsafe Conditions & Actions Taken" + "Trainings Conducted"
+# ("Drills Safety" stays "Not connected".)
+# Paste this block just ABOVE the line:   @st.fragment  /  def render_kpi(...)
+# (or anywhere above `_chat_slot = st.container()`, after DEPARTMENTS / KPI_SOURCES / compute_kpi exist)
+# ====================================================================
+import html as _html_sf
+
+# ---- 1. Google Sheet links (publish each TAB to web, then paste the link + the tab's gid) ----
+SHEETS["safety_unsafe"] = {
+    "url": "https://docs.google.com/spreadsheets/d/e/2PACX-1vR_S-mnHQUf9iIEw59WQIBTX943sk49cFikYl1158aWLRivj6w43kC9knSLkVbXZoTPfLS0Hs5x0orI/pubhtml",            # <- paste the Google Sheet "Publish to web" link (https://docs.google.com/spreadsheets/d/e/2PACX-.../pubhtml)
+    "worksheet": "1773108162",     # <- gid of the tab "Unsafe Conditions Action Taken" (number at the end of the tab URL: #gid=XXXX)
+    "date_col": "Date",
+    "dayfirst": False,    # Date column must be formatted yyyy-mm-dd in the sheet (see notes)
+}
+SHEETS["safety_training"] = {
+    "url": "https://docs.google.com/spreadsheets/d/e/2PACX-1vR_S-mnHQUf9iIEw59WQIBTX943sk49cFikYl1158aWLRivj6w43kC9knSLkVbXZoTPfLS0Hs5x0orI/pubhtml",            # <- same published link
+    "worksheet": "1041661957",     # <- gid of the tab "Training Conducted"
+    "date_col": "Date",
+    "dayfirst": False,
+}
+
+
+# ---- 2. helpers ----
+def _safety_col(df, key):
+    """First column whose header starts with `key` (case-insensitive)."""
+    return next((c for c in df.columns if str(c).strip().lower().startswith(key)), None)
+
+
+def _safety_dates(df):
+    """Read the 'Date' column safely: yyyy-mm-dd stays year-first, anything else is day-first."""
+    col = _safety_col(df, "date")
+    s = df[col].astype(str).str.strip()
+    iso = s.str.match(r"^\d{4}-\d{1,2}-\d{1,2}")
+    d_iso = pd.to_datetime(s.where(iso).str.slice(0, 10), format="%Y-%m-%d", errors="coerce")
+    try:
+        d_oth = pd.to_datetime(s.where(~iso), dayfirst=True, errors="coerce", format="mixed")
+    except TypeError:
+        d_oth = pd.to_datetime(s.where(~iso), dayfirst=True, errors="coerce")
+    return d_iso.fillna(d_oth)
+
+
+def _safety_month_rows(df, day):
+    ms, me = _month_range(day)
+    d = _safety_dates(df)
+    mask = (d.dt.date >= ms) & (d.dt.date <= me)
+    w = df[mask].copy()
+    w["_dt"] = d[mask]
+    return w.sort_values("_dt")
+
+
+def _safety_row_html(title, sub):
+    return (f"<b style='font-size:13px;'>{_html_sf.escape(str(title))}</b><br>"
+            f"<span style='font-size:11px; color:#64748B;'>{_html_sf.escape(str(sub))}</span>")
+
+
+# ---- 3. card: Unsafe Conditions & Actions Taken (full month) ----
+def _safety_unsafe_card(df, day):
+    w = _safety_month_rows(df, day)
+    label = day.strftime("%b-%Y")
+    if w.empty:
+        return {"value": "0 Reports", "desc": f"No unsafe condition / act reported in {label}", "color": BLUE}
+    c_cat, c_loc = _safety_col(w, "category"), _safety_col(w, "location")
+    c_obs, c_risk, c_stat = _safety_col(w, "observation"), _safety_col(w, "risk"), _safety_col(w, "status")
+    get = lambda c: w[c].astype(str).str.strip() if c else pd.Series([""] * len(w), index=w.index)
+
+    cat, risk, stat = get(c_cat).str.lower(), get(c_risk).str.lower(), get(c_stat).str.lower()
+    done = stat.isin(["completed", "complete", "closed", "done"])
+    n, n_done = len(w), int(done.sum())
+    n_open = n - n_done
+    n_high = int(risk.eq("high").sum())
+    n_cond = int(cat.str.contains("condition").sum())
+    n_act = int(cat.str.contains(r"\bact\b|action").sum())
+
+    rows = []
+    for i, r in w.iterrows():
+        ok = bool(done.loc[i])
+        rows.append((_safety_row_html(f"{r['_dt']:%d-%b} · {get(c_loc).loc[i]}", get(c_obs).loc[i][:110]),
+                     ("✅ Done" if ok else "⏳ Open") + f" · {get(c_risk).loc[i]}"))
+    return {
+        "value": f"{n} Reports",
+        "desc": f"{n_cond} Unsafe Conditions · {n_act} Unsafe Acts · {label}",
+        "color": RED if n_open else BLUE,
+        "metrics": [(f"{n}", "Reported"), (f"{n_done}", "Actions Done"),
+                    (f"{n_open}", "Open"), (f"{n_high}", "High Risk")],
+        "details": [(f"📋 Observations & actions ({n})", rows)],
+    }
+
+
+# ---- 4. card: Trainings Conducted (full month) ----
+def _safety_training_card(df, day):
+    w = _safety_month_rows(df, day)
+    label = day.strftime("%b-%Y")
+    if w.empty:
+        return {"value": "0 Trainings", "desc": f"No safety training recorded in {label}", "color": AMBER}
+    c_topic, c_dept = _safety_col(w, "training topic"), _safety_col(w, "target")
+    c_dur, c_part = _safety_col(w, "duration"), _safety_col(w, "participants")
+    c_by, c_stat = _safety_col(w, "trainer"), _safety_col(w, "status")
+    get = lambda c: w[c].astype(str).str.strip() if c else pd.Series([""] * len(w), index=w.index)
+
+    n = len(w)
+    ppl = _num(w[c_part]).fillna(0) if c_part else pd.Series([0] * n, index=w.index)
+    mins = _num(w[c_dur]).fillna(0) if c_dur else pd.Series([0] * n, index=w.index)
+    done = get(c_stat).str.lower().isin(["completed", "complete", "done"])
+    pct = done.sum() / n * 100 if n else 0
+    n_dept = get(c_dept).replace("", pd.NA).dropna().nunique()
+
+    rows = []
+    for i, r in w.iterrows():
+        rows.append((_safety_row_html(get(c_topic).loc[i], f"{r['_dt']:%d-%b} · {get(c_dept).loc[i]} · {get(c_by).loc[i]}"),
+                     f"{int(ppl.loc[i])} ppl · {get(c_dur).loc[i]}"))
+    return {
+        "value": f"{n} Trainings",
+        "desc": f"{n_dept} departments / areas covered · {label}",
+        "color": BLUE if pct >= 100 else AMBER,
+        "metrics": [(f"{n}", "Trainings"), (f"{int(ppl.sum()):,}", "Participants"),
+                    (f"{int(mins.sum())}", "Total Mins"), (f"{pct:.0f}%", "Completed")],
+        "details": [(f"🎓 Trainings ({n})", rows)],
+    }
+
+
+# ---- 5. wire the two cards in ----
+_compute_kpi_safety = compute_kpi
+def compute_kpi(df, spec, day, *a, **k):
+    if spec.get("calc") == "safety_unsafe":
+        return _safety_unsafe_card(df, day)
+    if spec.get("calc") == "safety_training":
+        return _safety_training_card(df, day)
+    return _compute_kpi_safety(df, spec, day, *a, **k)
+
+
+KPI_SOURCES[("safety", "Unsafe Conditions & Actions Taken")] = {"sheet": "safety_unsafe", "calc": "safety_unsafe"}
+KPI_SOURCES[("safety", "Trainings Conducted")] = {"sheet": "safety_training", "calc": "safety_training"}
+TALLY_CALCS = TALLY_CALCS + ("safety_unsafe", "safety_training")   # month dropdown only, full-month view
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
 _chat_slot = st.container()
