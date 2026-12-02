@@ -9683,11 +9683,155 @@ def compute_kpi(df, spec, day, *a, **k):
 # NOW DEAD STOCK DATA WILL BE MOVE WITH A NEW SHEET, OLD DATA WILL REMAIN SAME
 KPI_SOURCES[("inventory", "Dead Stock (Value & Qty)")] = {"sheet": "dead_stock_fg", "calc": "dead_stock_fg"}
 MISSING_SOURCE[("inventory", "Dead Stock (Value & Qty)")] = "Dead stock sheet link not added yet"
+# ====================================================================
+# ADD-ON (additive): FREE AI CHATBOT (Gemini) + TOP PROBLEMS BOX + ALERT BADGES
+# Isko `_chat_slot = st.container()` wali line se THEEK PEHLE paste karo.
+# ====================================================================
+
+# ---------- 1. FREE CHATBOT (Google Gemini) ----------
+@st.fragment
+def render_chatbot():
+    """Free AI assistant (Google Gemini). Sirf yahi box refresh hota hai, poora dashboard nahi."""
+    with st.expander("🤖 Dashboard Assistant", expanded=False):
+        key = str(st.secrets.get("GEMINI_API_KEY", "")).strip().strip('"').strip("'") if hasattr(st, "secrets") else ""
+        model = str(st.secrets.get("GEMINI_MODEL", "gemini-2.5-flash")).strip() if hasattr(st, "secrets") else "gemini-2.5-flash"
+        if len(key) < 20:
+            st.info("Secrets mein GEMINI_API_KEY daalo (free key: aistudio.google.com).")
+            return
+        hist = st.session_state.setdefault("_chat", [])
+        if hist and st.button("Clear chat", key="_chat_clear"):
+            st.session_state["_chat"] = []
+            st.rerun(scope="fragment")
+        box = st.container(height=200)
+        for role, text in hist:
+            box.chat_message(role).write(text)
+        q = st.chat_input("Ask about stock, production, orders...", key="_chat_input")
+        if q:
+            hist.append(("user", q))
+            box.chat_message("user").write(q)
+            snap = "\n".join(st.session_state.get("_snap", {}).values())
+            system = ("You are the data assistant of Jindal Petrofoam's management dashboard. "
+                      "Answer ONLY from the dashboard data below. If the answer is not in the data, say so. "
+                      "Reply in the same language the user writes in (Hinglish is fine). Keep answers short.\n\n"
+                      "DASHBOARD DATA:\n" + snap)
+            contents = [{"role": "user" if r == "user" else "model", "parts": [{"text": t}]}
+                        for r, t in hist[-10:]]
+            try:
+                import json as _json
+                body = _json.dumps({
+                    "system_instruction": {"parts": [{"text": system}]},
+                    "contents": contents,
+                    "generationConfig": {"maxOutputTokens": 600, "temperature": 0.2},
+                }).encode("utf-8")
+                req = urllib.request.Request(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                    data=body,
+                    headers={"x-goog-api-key": key, "content-type": "application/json"})
+                with urllib.request.urlopen(req, timeout=60) as resp:
+                    data = _json.loads(resp.read().decode("utf-8"))
+                ans = data["candidates"][0]["content"]["parts"][0]["text"]
+            except urllib.error.HTTPError as exc:
+                ans = f"Assistant error: HTTP {exc.code} {exc.read().decode('utf-8', 'ignore')[:200]}"
+            except Exception as exc:
+                ans = f"Assistant error: {type(exc).__name__}: {exc}"
+            hist.append(("assistant", ans))
+            box.chat_message("assistant").write(ans)
+
+
+# ---------- 2. ALERT RULES (yahan limits badlo) ----------
+# (card title mein ye shabd ho, number kahan se, shart, limit, level, message)
+#   number kahan se: "value" = card ka mukhya number (jaise "9 POs" -> 9)
+#                    "pct"   = card mein dikhne wala pehla X% number
+ALERT_RULES = [
+    ("po 60+",              "value", ">", 0,  "red",   "POs pending for more than 60 days"),
+    ("po 30-60",            "value", ">", 0,  "amber", "POs pending for 30–60 days"),
+    ("goods below ms",      "value", ">", 0,  "amber", "Items are below the minimum stock level"),
+    ("orders 21+",          "value", ">", 0,  "red",   "Orders pending for more than 21 days"),
+    ("orders not approved", "value", ">", 0,  "amber", "Orders pending for finance approval"),
+    ("current breakdown",   "value", ">", 0,  "red",   "Machines are currently under breakdown"),
+    ("serviceability",      "pct",   "<", 70, "red",   "Serviceability percentage is low"),
+    ("greater than 90",     "pct",   ">", 20, "red",   "Overdue DRS percentage is high"),
+    ("yield",               "pct",   "<", 80, "amber", "Yield percentage is low"),
+]
+
+
+def _alert_eval(title, value, desc, extra, metrics):
+    """Ek card ke liye lagu hone wale alerts ki list: [(level, message, detail), ...]"""
+    t = str(title).lower()
+    mtxt = " ".join(re.sub("<[^>]+>", " ", str(m[0])) for m in (metrics or []))
+    full = f"{value} {mtxt} {desc} {extra}"
+    hits = []
+    for key, kind, op, limit, level, msg in ALERT_RULES:
+        if key not in t:
+            continue
+        src = str(value) if kind == "value" else full
+        pat = r"(\d[\d,]*\.?\d*)" if kind == "value" else r"(\d+\.?\d*)\s*%"
+        m = re.search(pat, src)
+        if not m:
+            continue
+        try:
+            num = float(m.group(1).replace(",", ""))
+        except ValueError:
+            continue
+        if (op == ">" and num > limit) or (op == "<" and num < limit):
+            shown = f"{num:g}%" if kind == "pct" else f"{num:g}"
+            hits.append((level, msg, shown))
+    hits.sort(key=lambda h: 0 if h[0] == "red" else 1)
+    return hits
+
+
+_card_before_alerts = _card
+def _card(slot, title, value, desc, color, date_text=None, error=False, extra=None,
+          metrics=None, sections=None):
+    try:
+        if (not error) and str(value) not in ("Loading…", "Not connected", "Data unavailable") \
+                and not str(value).startswith("No Data"):
+            hits = _alert_eval(title, value, desc, extra, metrics)
+            if hits:
+                lvl, msg, shown = hits[0]
+                st.session_state.setdefault("_alerts", {})[str(title)] = (lvl, msg, shown)
+                bg = "#dc2626" if lvl == "red" else "#d97706"
+                badge = (f'<span style="background:{bg};color:#fff;font-size:10px;font-weight:800;'
+                         f'padding:1px 7px;border-radius:9px;margin-left:6px;">'
+                         f'{"ALERT" if lvl == "red" else "WATCH"}</span>')
+                date_text = f"{date_text}{badge}" if date_text else badge
+    except Exception:
+        pass
+    return _card_before_alerts(slot, title, value, desc, color, date_text, error, extra, metrics, sections)
+
+
+# ---------- 3. TOP PROBLEMS BOX ----------
+def render_top_problems(slot, top_n=5):
+    al = st.session_state.get("_alerts", {})
+    items = sorted(al.items(), key=lambda kv: 0 if kv[1][0] == "red" else 1)
+    with slot:
+        if not items:
+            st.success("✅ No Problem will be find.")
+            return
+        def row(title, lvl, msg, shown):
+            c = "#dc2626" if lvl == "red" else "#d97706"
+            ic = "🔴" if lvl == "red" else "🟠"
+            return (f'<div style="display:flex;gap:10px;align-items:center;padding:6px 10px;margin:4px 0;'
+                    f'background:#fff;border-left:5px solid {c};border-radius:6px;font-size:13px;">'
+                    f'<span>{ic}</span><b style="min-width:210px">{title}</b>'
+                    f'<span style="color:{c};font-weight:800;min-width:70px">{shown}</span>'
+                    f'<span style="color:#475569">{msg}</span></div>')
+        html = "".join(row(t, *v) for t, v in items[:top_n])
+        st.markdown(f'<div style="padding:10px 14px;border:1px solid #fecaca;background:#fff7f7;'
+                    f'border-radius:10px;margin:8px 0;"><div style="font-weight:900;color:#7f1d1d;'
+                    f'margin-bottom:4px;">🚨 AAJ KI TOP {min(top_n, len(items))} PROBLEMS '
+                    f'({len(items)} alerts total)</div>{html}</div>', unsafe_allow_html=True)
+        if len(items) > top_n:
+            with st.expander(f"Baaki {len(items) - top_n} alerts dekho"):
+                st.markdown("".join(row(t, *v) for t, v in items[top_n:]), unsafe_allow_html=True)
 
 # 2. Yahan se @st.fragment hata dein
+st.session_state["_alerts"] = {}          # naya
+_alert_slot = st.container()              # naya
 _chat_slot = st.container()
 render_chatbot()
 dashboard_body()
+render_top_problems(_alert_slot)          # naya
 
 st.markdown(
     '<div class="corp-footer">© Jindal Petrofoam Private Limited • Enterprise Master Dashboard • Data auto-refreshes every 5 minutes</div>',
