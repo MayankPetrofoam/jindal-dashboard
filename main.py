@@ -8661,11 +8661,19 @@ def render_kpi(dept_key, idx, title, desc):
             
             if not month_dates and (spec.get("calc") in ("lb_stock", "dead_stock", "inv_dead_stock") or spec.get("sheet") == "dead_stock_store"):
                 month_dates = [datetime.datetime.now(IST).date()]
-                
+            _fallback_label = None
             if not month_dates:
-                _disabled_date(title, key)
-                _card(slot, title, "No Data Available for This Month", desc, GREY, datetime.date(chosen_m[0], chosen_m[1], 1).strftime("%b-%Y"))
-                return
+                # Is month ka data nahi hai -> sheet ki sabse latest date (pehle wale month se) lo
+                _past = [d for d in dates if (d.year, d.month) < chosen_m]
+                _latest = max(_past) if _past else (max(dates) if dates else None)
+                if _latest is None:
+                    # Poori sheet mein hi koi date nahi -> pehle jaisa No Data
+                    _disabled_date(title, key)
+                    _card(slot, title, "No Data Available for This Month", desc, GREY,
+                          datetime.date(chosen_m[0], chosen_m[1], 1).strftime("%b-%Y"))
+                    return
+                month_dates = [_latest]
+                _fallback_label = f"Latest data: {_latest.strftime('%d-%b-%Y')}"
 
             # --- PILLOW / FINANCE / FOAMING / SALES / MIN_STOCK: sirf month, date hidden ---
             is_pillow = (spec.get("calc") == "prod_log" and spec.get("type") == "pillow")
@@ -8698,6 +8706,8 @@ def render_kpi(dept_key, idx, title, desc):
             st.session_state[key] = chosen
             prefix = spec.get("date_label", "as of" if spec.get("mode") == "as_of" else "")
             label = f"{prefix} {date_label}".strip()
+            if _fallback_label:
+                label = _fallback_label
 
             try:
                 res = compute_kpi(df, spec, chosen)
