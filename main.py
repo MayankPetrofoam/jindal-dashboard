@@ -9179,6 +9179,8 @@ def _gemini_ask(key, models, payload, tries=3):
                 if exc.code in (429, 500, 503):
                     _time.sleep(2 * (attempt + 1))
                     continue
+                if exc.code == 404:
+                    break
                 return f"Assistant error: HTTP {exc.code} {exc.read().decode('utf-8', 'ignore')[:200]}"
             except Exception as exc:
                 last = f"{type(exc).__name__}: {exc}"
@@ -9214,7 +9216,7 @@ def render_chatbot():
                 "contents": contents,
                 "generationConfig": {"maxOutputTokens": 600, "temperature": 0.2},
             }
-            models = list(dict.fromkeys([model, "gemini-2.5-flash", "gemini-2.5-flash-lite"]))
+            models = list(dict.fromkeys([model, "gemini-3.5-flash-lite", "gemini-3.5-flash"]))
             ans = _gemini_ask(key, models, payload)
             hist.append(("assistant", ans))
             box.chat_message("assistant").write(ans)
@@ -9248,6 +9250,8 @@ def dashboard_body():
             f"{connected} of {total} KPIs mapped to a data source"
         )
         for name, msg in errors.items():
+            if name in ("projects_data", "rnd_data"):
+                continue
             st.error(f"Could not refresh '{name}': {msg}. Showing last good data if any.")
 
     if st.checkbox("🛠 Show Diagnostics & Sheet Explorer (slow, sirf check karne ke liye)", value=False, key="show_diag"):
