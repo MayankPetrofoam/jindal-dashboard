@@ -9236,6 +9236,7 @@ def dashboard_body():
     status_col, button_col = st.columns([6, 1])
     status_slot = status_col.empty()
     if button_col.button("🔄 Refresh now", use_container_width=True):
+        _speed_refresh_now()
         st.cache_data.clear()
         st.rerun()
 
@@ -9980,6 +9981,106 @@ def compute_kpi(df, spec, day, *a, **k):
 KPI_SOURCES[("safety", "Unsafe Conditions & Actions Taken")] = {"sheet": "safety_unsafe", "calc": "safety_unsafe"}
 KPI_SOURCES[("safety", "Trainings Conducted")] = {"sheet": "safety_training", "calc": "safety_training"}
 TALLY_CALCS = TALLY_CALCS + ("safety_unsafe", "safety_training")   # month dropdown only, full-month view
+# ====================================================================
+# ADD-ON (additive): SPEED  ->  parallel download + background refresh
+# ====================================================================
+import threading, time
+from concurrent.futures import ThreadPoolExecutor
+
+_http_get_raw = _http_get
+
+
+def _speed_download(store, raw_get, url):
+    try:
+        new = raw_get(url)
+        old = store["data"].get(url)
+        # Google sometimes returns an error page: keep the old good data
+        if old and new.lstrip()[:1] == b"<" and old[0].lstrip()[:1] != b"<":
+            raise ValueError("got a web page instead of data")
+        store["data"][url] = (new, time.time())
+        store["failed"].pop(url, None)
+    except Exception as exc:
+        store["failed"][url] = str(exc)
+
+
+def _speed_all(store, raw_get, urls):
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(lambda u: _speed_download(store, raw_get, u), urls))
+
+
+def _speed_loop(store, raw_get, every):
+    while True:
+        time.sleep(every)
+        _speed_all(store, raw_get, list(store["data"]))
+
+
+def _speed_urls():
+    urls = set()
+    for cfg in SHEETS.values():
+        url = str(cfg.get("url", ""))
+        if url.startswith("https://raw.githubusercontent.com"):
+            urls.add(url)
+        elif "/spreadsheets/d/e/" in url:
+            gids = cfg.get("worksheet", "")
+            for g in (gids if isinstance(gids, (list, tuple)) else [gids]):
+                if str(g).isdigit():
+                    urls.add(f"{url.split('/pub')[0]}/pub?output=csv&gid={g}")
+        for f in cfg.get("files", ()):
+            urls.update(x for x in f if str(x).startswith("https://"))
+    return sorted(urls)
+
+
+@st.cache_resource(show_spinner="Starting dashboard (first time only)...")
+def _speed_store(_raw_get, _urls):
+    store = {"data": {}, "failed": {}}
+    _speed_all(store, _raw_get, _urls)          # all files together, not one by one
+    threading.Thread(target=_speed_loop, args=(store, _raw_get, 300), daemon=True).start()
+    return store
+
+
+_STORE = _speed_store(_http_get_raw, _speed_urls())
+
+
+def _http_get(url):
+    item = _STORE["data"].get(url)
+    if item is None:                            # new link: download once and remember it
+        data = _http_get_raw(url)
+        _STORE["data"][url] = (data, time.time())
+        return data
+    return item[0]
+
+
+def _speed_refresh_now():
+    """Used by the Refresh button: download every file again, all together."""
+    _speed_all(_STORE, _http_get_raw, list(_STORE["data"]))
+
+
+# some cards give a link straight to pandas: send those through the same store
+_pd_real = pd
+
+
+class _FastPandas:
+    def __getattr__(self, name):
+        return getattr(_pd_real, name)
+
+    def read_excel(self, src, *a, **k):
+        if isinstance(src, str) and src.startswith("https://"):
+            src = io.BytesIO(_http_get(src))
+        return _pd_real.read_excel(src, *a, **k)
+
+    def read_csv(self, src, *a, **k):
+        if isinstance(src, str) and src.startswith("https://"):
+            src = io.BytesIO(_http_get(src))
+        return _pd_real.read_csv(src, *a, **k)
+
+
+pd = _pd2 = _FastPandas()
+
+if _STORE["data"]:
+    _oldest = min(t for _, t in list(_STORE["data"].values()))
+    st.caption(f"Oldest file copy downloaded at {datetime.datetime.fromtimestamp(_oldest, IST):%d-%m %H:%M:%S} IST")
+if _STORE["failed"]:
+    st.warning(f"{len(_STORE['failed'])} file(s) could not be downloaded. Older data is shown where available.")
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
 _chat_slot = st.container()
