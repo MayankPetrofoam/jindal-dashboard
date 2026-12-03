@@ -4438,14 +4438,29 @@ def compute_kpi(df, spec, day):
             gd = mtr_vals.groupby([grades, densities]).sum()
             gd_rows = sorted(gd.items(), key=lambda kv: (_rank.get(kv[0][0], 999), _dkey(kv[0][1])))
 
+        # ---- View Full Details: every grade and density in the sheet, zero ones also ----
+        df_all = df[~df[col_grade].astype(str).str.strip().str.upper().isin(["", "NAN", "NONE"])]
+        all_mtr = _num(df_all[col_mtr]).fillna(0)
+        all_grades = df_all[col_grade].map(_norm_grade)
+        for g in grade_order:
+            _rank.setdefault(g, len(_rank))
+
         details = []
-        details.append(("⚖ Grade-wise MTR", [(g, f"{v:,.1f} Mtr") for g, v in grade_wise.items()]))
-        if gd_rows is not None:
+        grade_all = all_mtr.groupby(all_grades).sum()
+        details.append(("⚖ Grade-wise MTR",
+                        [(g, f"{grade_all[g]:,.1f} Mtr")
+                         for g in sorted(grade_all.index, key=lambda g: _rank.get(g, 999)) if g]))
+        if col_density:
+            all_dens = df_all[col_density].astype(str).str.strip()
+            gd_all = all_mtr.groupby([all_grades, all_dens]).sum()
             details.append(("📊 Grade + Density MTR",
-                            [(f"{g} {d}", f"{v:,.1f} Mtr") for (g, d), v in gd_rows if g and d and d != "nan" and v > 0]))
-        if density_wise is not None:
+                            [(f"{g} {d}", f"{v:,.1f} Mtr")
+                             for (g, d), v in sorted(gd_all.items(), key=lambda kv: (_rank.get(kv[0][0], 999), _dkey(kv[0][1])))
+                             if g and d and d != "nan"]))
+            dens_all = all_mtr.groupby(all_dens).sum()
             details.append(("📏 Density-wise MTR",
-                            [(f"{d} Density", f"{v:,.1f} Mtr") for d, v in density_wise.items() if d and d != "nan"]))
+                            [(f"{d} Density", f"{dens_all[d]:,.1f} Mtr")
+                             for d in sorted(dens_all.index, key=_dkey) if d and d != "nan"]))
 
         # Har list ke aakhir mein TOTAL (taaki sum seedha check ho sake)
         details = [(h, rows + [("TOTAL", f"{total_mtr:,.1f} Mtr")]) for h, rows in details]
