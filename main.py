@@ -1407,19 +1407,19 @@ def _month_range(day):
     return m_start, m_end
 
 def bonded_card(day):
-    """Bonded (A Shed): selected date, month aur total production (Bundles, Pcs, Weight). Yield = 100%"""
+    """Bonded (A Shed): selected date, month and total bundles. Yield = 100%"""
     y_df, err, _ = get_sheet("prod_summary")
     if y_df is None:
         return {"value": "Error", "desc": f"Data error: {err}", "color": RED}
-    
-    # Sirf A Shed (Bundles '26-A' se shuru hone wale)
+
+    # Only A Shed (bundles starting with '26-A')
     b = y_df["BUNDLES"].astype(str).str.strip().str.upper()
     m_rows = y_df[b.str.match(r"^\d{2}-A")]
-    
+
     if m_rows.empty:
         return {"value": "No Data", "desc": "No 26-A bonded row found in Prod. Summary", "color": GREY}
 
-    # Agar chuni hui date par data nahi hai, toh pichli latest date ka data uthao
+    # If the selected date has no data, use the latest earlier date
     actual_day = day
     if not m_rows[m_rows["_date"] == day].empty:
         actual_day = day
@@ -1435,17 +1435,15 @@ def bonded_card(day):
     first, last = m_rows["_date"].min(), m_rows["_date"].max()
 
     def rows(a):
-        return [("Bundles", f"{a['bdl']:,}"), ("Pcs", f"{a['sheets']:,.0f}"), ("Weight", f"{a['kg']:,.1f} Kg")]
+        return [("Bundles", f"{a['bdl']:,}")]
 
     return {
-        "value": f"100% Yield | {d_day['bdl']:,} Bdls | {d_day['sheets']:,.0f} Pcs",
+        "value": f"100% Yield | {d_day['bdl']:,} Bdls",
         "desc": f"Bonded production (A Shed) · Showing data for {actual_day.strftime('%d-%b-%Y')}",
         "color": BLUE,
         "metrics": [
             ("100%", "Yield", "yield"),
             (f"{d_day['bdl']:,}", "Bundles"),
-            (f"{d_day['sheets']:,.0f}", "Pcs"),
-            (f"{d_day['kg']:,.1f}", "Kg"),
         ],
         "sections": [(f"🗓 Month {actual_day:%b-%y}", rows(d_mon))],
         "details": [(f"📆 Total ({first:%d-%m-%y} to {last:%d-%m-%y})", rows(d_all))],
@@ -3154,20 +3152,16 @@ def tonnage_card(day):
     if month_val is None and day_val is None:
         return None
 
-    # Uppar ke tiles: direct actual values
+    # Top tiles: selected day, average per working day, month tons
+    avg_val = month_val / n_days if (n_days > 0 and month_val is not None) else None
     tiles = [
         (f"{day_val:,.0f}" if day_val is not None else "—", f"{day:%d-%m} Kg"),
+        (f"{avg_val:,.0f}" if avg_val is not None else "—", "Avg Kg / Day"),
     ]
     if month_val is not None:
-        tiles += [
-            (f"{month_val:,.0f}", f"{day:%b-%y} Kg"),
-            (f"{month_val / 1000:,.1f}", f"Tons {day:%b-%y}"),
-        ]
+        tiles.append((f"{month_val / 1000:,.1f}", f"Tons {day:%b-%y}"))
 
-    if n_days > 0 and month_val is not None:
-        desc = f"Consumption {day:%b-%Y} · {n_days} working days · avg {month_val / n_days:,.0f} kg/day"
-    else:
-        desc = f"Consumption for {day:%b-%Y}"
+    desc = " "      # a single space hides the blue line
 
     # Neeche View Full Details: formula + chemical-wise
     details = []
@@ -5878,6 +5872,22 @@ def order_tab_to_df(rows, gid):
         out.append({"ORDER NO": re.sub(r"\s+", "", raw).upper(), "FINANCE": fin, "_date": dt,
                     "TAB_GID": str(gid), "PARTY": cell(r, pc), "RAW_ORDER": raw})
     return pd.DataFrame(out, columns=["ORDER NO", "FINANCE", "_date", "TAB_GID", "PARTY", "RAW_ORDER"])
+# ---- FIX: a tab whose header row has no 'ORDER NO' / 'PARTY NAME' (Raman) ----
+_order_tab_to_df_orig = order_tab_to_df
+
+
+def order_tab_to_df(rows, gid):
+    rows = [list(r) for r in rows]
+    if not any(_key(c) == "ORDERNO" for r in rows for c in r):
+        for i, r in enumerate(rows):
+            keys = [_key(c) for c in r]
+            if "ORDERDATE" in keys:
+                d = keys.index("ORDERDATE")
+                if keys[d + 1:d + 3] == ["PCS", "BUNDLES"]:
+                    rows[i] = list(r[:d + 1]) + ["ORDER NO", "PARTY NAME", "PCS", "BUNDLES",
+                                                 "BARE/COVERED", "FINANCE", "REASON"]
+                break
+    return _order_tab_to_df_orig(rows, gid)
 
 
 @st.cache_data(ttl=REFRESH_SECONDS - 5, show_spinner=False)
@@ -9726,9 +9736,11 @@ def dead_stock_fg_card(df, day):
     f, m, note = _tally_month(w, day)
     mon = datetime.date(2000, m, 1).strftime("%B")
 
-    # Decide the box for each row.
+    # Decide the group for each row.
     # Shed letter comes from the bundle number: C24012 -> C, 26-B13303 -> B
     def _box(item, bundle):
+        if "BONDED" in item or re.match(r"^(?:\d{2}-)?A", bundle):
+            return "BONDED"
         for key in ("MOULDED", "MATTRESS", "PILLOW"):
             if key in item:
                 return key
@@ -9738,7 +9750,7 @@ def dead_stock_fg_card(df, day):
     f = f.copy()
     f["box"] = [_box(i, b) for i, b in zip(f["item"], f["bdl"])]
 
-    # (box name, values shown in the box)
+    # (button name, values shown inside it)
     boxes = [
         ("B SHED",   ("kg", "bdl", "pcs")),
         ("C SHED",   ("kg", "bdl", "pcs")),
@@ -9747,9 +9759,10 @@ def dead_stock_fg_card(df, day):
         ("MOULDED",  ("bdl", "pcs")),
         ("MATTRESS", ("bdl", "pcs")),
         ("PILLOW",   ("kg", "bdl", "pcs")),
+        ("BONDED",   ("kg", "bdl", "pcs")),
     ]
 
-    tiles, details = [], []
+    drill = []
     for name, fields in boxes:
         g = f[f["box"] == name]
         nb, pcs, kg = len(g), float(g["pcs"].sum()), float(g["kg"].sum())
@@ -9760,9 +9773,6 @@ def dead_stock_fg_card(df, day):
                      "pcs": f"{p_:,.0f} Pcs"}
             return [parts[x] for x in fields]
 
-        vals = _txt(nb, pcs, kg)
-        tiles.append(_cm_tile(name, *([vals[1], vals[2], vals[0]] if len(vals) == 3 else vals)))
-
         rows = []
         for gr, gg in g.groupby("grade"):
             rows.append((f"Grade: {gr or '-'}",
@@ -9771,22 +9781,21 @@ def dead_stock_fg_card(df, day):
         for _, r in g.iterrows():
             one = [x for x in _txt(1, r["pcs"], r["kg"]) if "Bundles" not in x]
             rows.append((r["bdl"] or "(no bundle no.)", " | ".join(one + [r["grade"] or "-"])))
-        details.append((f"📦 {name} · {nb} bundles", rows))
+        drill.append((f"📦 {name.title()} — {nb:,} bundles", rows))
 
     rest = f[f["box"] == "OTHER"]
     if len(rest):
-        details.append((f"➕ Other items · {len(rest)} bundles", [
+        drill.append((f"➕ Other items — {len(rest)} bundles", [
             (f"{r['item'].title()} {r['bdl']}", f"{r['pcs']:,.0f} Pcs | {r['kg']:,.1f} Kg") for _, r in rest.iterrows()]))
-
-    tiles.append(CM_GHOST)          # 7 boxes: one hidden box keeps all boxes the same size
 
     tb, tp = len(f), float(f["pcs"].sum())
     return {
         "value": f"{tb:,} Bundles",
         "desc": (note + " · " if note else "") + f"Dead stock (FG) · {mon}",
         "color": AMBER if note else BLUE,
-        "metrics": [(f"{tb:,}", "Total Bundles"), (f"{tp:,.0f}", "Total Pcs")] + tiles,
-        "details": details,
+        "metrics": [(f"{tb:,}", "Total Bundles"), (f"{tp:,.0f}", "Total Pcs")],
+        "drill": drill,
+        "drill_heading": "Grade wise and bundle wise",
     }
 
 
