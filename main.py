@@ -9703,6 +9703,91 @@ def dead_stock_fg_card(df, day):
         "metrics": [(f"{tb:,}", "Total Bundles"), (f"{tp:,.0f}", "Total Pcs")] + tiles,
         "details": details,
     }
+def dead_stock_fg_card(df, day):
+    cols = [c for c in df.columns if not str(c).startswith("_")]
+    nm = lambda s: re.sub(r"[^A-Z]", "", str(s).upper())
+    pick = lambda k: next((c for c in cols if nm(c) == k), None)
+    c_m, c_item = pick("MONTH"), pick("ITEMNAME")
+    c_bdl, c_pcs, c_wt, c_gr = pick("BUNDLE"), pick("SHEETS"), pick("WEIGHT"), pick("GRADE")
+    if not (c_m and c_item and c_bdl and c_pcs):
+        return {"value": "Config error", "desc": f"MONTH / ITEM NAME / BUNDLE / SHEETS column not found. Columns: {cols}", "color": RED}
+    w = pd.DataFrame({
+        "m": df[c_m].map(_bal_month_no),
+        "item": df[c_item].astype(str).str.strip().str.upper(),
+        "bdl": df[c_bdl].astype(str).str.strip().str.upper(),
+        "grade": df[c_gr].astype(str).str.strip() if c_gr else "",
+        "pcs": _num(df[c_pcs]).fillna(0.0),
+        "kg": _num(df[c_wt]).fillna(0.0) if c_wt else 0.0,
+    })
+    w = w[w["m"].notna() & ~w["item"].isin(["", "NAN", "NONE"])].copy()
+    if w.empty:
+        return {"value": "0 Items", "desc": "No dead stock", "color": BLUE}
+    w["m"] = w["m"].astype(int)
+    f, m, note = _tally_month(w, day)
+    mon = datetime.date(2000, m, 1).strftime("%B")
+
+    # Decide the box for each row.
+    # Shed letter comes from the bundle number: C24012 -> C, 26-B13303 -> B
+    def _box(item, bundle):
+        for key in ("MOULDED", "MATTRESS", "PILLOW"):
+            if key in item:
+                return key
+        hit = re.match(r"^(?:\d{2}-)?([BCDE])", bundle)
+        return f"{hit.group(1)} SHED" if hit else "OTHER"
+
+    f = f.copy()
+    f["box"] = [_box(i, b) for i, b in zip(f["item"], f["bdl"])]
+
+    # (box name, values shown in the box)
+    boxes = [
+        ("B SHED",   ("kg", "bdl", "pcs")),
+        ("C SHED",   ("kg", "bdl", "pcs")),
+        ("D SHED",   ("kg", "bdl")),
+        ("E SHED",   ("kg", "bdl")),
+        ("MOULDED",  ("bdl", "pcs")),
+        ("MATTRESS", ("bdl", "pcs")),
+        ("PILLOW",   ("kg", "bdl", "pcs")),
+    ]
+
+    tiles, details = [], []
+    for name, fields in boxes:
+        g = f[f["box"] == name]
+        nb, pcs, kg = len(g), float(g["pcs"].sum()), float(g["kg"].sum())
+
+        def _txt(n_, p_, k_, fields=fields):
+            parts = {"kg": f"{k_:,.1f} Kg" if k_ else "0 Kg",
+                     "bdl": f"{n_:,} Bundles",
+                     "pcs": f"{p_:,.0f} Pcs"}
+            return [parts[x] for x in fields]
+
+        vals = _txt(nb, pcs, kg)
+        tiles.append(_cm_tile(name, *([vals[1], vals[2], vals[0]] if len(vals) == 3 else vals)))
+
+        rows = []
+        for gr, gg in g.groupby("grade"):
+            rows.append((f"Grade: {gr or '-'}",
+                         " | ".join(_txt(len(gg), gg["pcs"].sum(), gg["kg"].sum()))))
+        rows.append(("TOTAL", " | ".join(_txt(nb, pcs, kg))))
+        for _, r in g.iterrows():
+            one = [x for x in _txt(1, r["pcs"], r["kg"]) if "Bundles" not in x]
+            rows.append((r["bdl"] or "(no bundle no.)", " | ".join(one + [r["grade"] or "-"])))
+        details.append((f"📦 {name} · {nb} bundles", rows))
+
+    rest = f[f["box"] == "OTHER"]
+    if len(rest):
+        details.append((f"➕ Other items · {len(rest)} bundles", [
+            (f"{r['item'].title()} {r['bdl']}", f"{r['pcs']:,.0f} Pcs | {r['kg']:,.1f} Kg") for _, r in rest.iterrows()]))
+
+    tiles.append(CM_GHOST)          # 7 boxes: one hidden box keeps all boxes the same size
+
+    tb, tp = len(f), float(f["pcs"].sum())
+    return {
+        "value": f"{tb:,} Bundles",
+        "desc": (note + " · " if note else "") + f"Dead stock (FG) · {mon}",
+        "color": AMBER if note else BLUE,
+        "metrics": [(f"{tb:,}", "Total Bundles"), (f"{tp:,.0f}", "Total Pcs")] + tiles,
+        "details": details,
+    }
 
 
 _compute_kpi_ds = compute_kpi
