@@ -1149,6 +1149,12 @@ def _fetch_excel_cached(url, sheet_name, date_col, dayfirst, static=False):
     if static:
         df["_date"] = datetime.datetime.now(IST).date()
         return df, datetime.datetime.now(IST)
+    # the sheet may write the date heading in different capitals or spacing
+    if date_col not in df.columns:
+        want = " ".join(str(date_col).split()).lower()
+        same = next((c for c in df.columns if " ".join(str(c).split()).lower() == want), None)
+        if same:
+            df = df.rename(columns={same: date_col})
     # Agar date_col nahi diya, toh aaj ki date de do
     if not date_col:
         df["_date"] = datetime.datetime.now(IST).date()
@@ -9431,12 +9437,12 @@ SHEETS["consumables_data"] = {
 }
 SHEETS["packaging_data"] = {          # INVENTORY > Packaging Material
     "type": "gcsv",
-    "url": "",                         # <-- PASTE LINK HERE
+    "url": "https://docs.google.com/spreadsheets/d/e/2PACX-1vQRlOLfeCXsIMCMmx6imrSdcLa6rTTaNw2fhnS9T3baCML3a91XppjjD2ALinLMpPkRfb8oBij8HUkC/pubhtml",                         # <-- PASTE LINK HERE
     "worksheet": "0",
 }
 SHEETS["inv_others_data"] = {         # INVENTORY > Others
     "type": "gcsv",
-    "url": "",                         # <-- PASTE LINK HERE
+    "url": "https://docs.google.com/spreadsheets/d/e/2PACX-1vSdFL94xmyDOjdDZM63g9Z-28R6HgUnu5R5Y2I1GaSkCdj7473OGVLcqNA1K3FDBJD0UT0N23ytw2-Q/pubhtml",                         # <-- PASTE LINK HERE
     "worksheet": "0",
 }
 
@@ -10075,6 +10081,135 @@ def compute_kpi(df, spec, day, *a, **k):
 KPI_SOURCES[("safety", "Unsafe Conditions & Actions Taken")] = {"sheet": "safety_unsafe", "calc": "safety_unsafe"}
 KPI_SOURCES[("safety", "Trainings Conducted")] = {"sheet": "safety_training", "calc": "safety_training"}
 TALLY_CALCS = TALLY_CALCS + ("safety_unsafe", "safety_training")   # month dropdown only, full-month view
+# ====================================================================
+# ADD-ON (additive): OTHERS > Customer-wise Target vs Sale
+# ====================================================================
+SHEETS["cust_sale"] = {
+    "type": "custsale",
+    "url": "https://docs.google.com/spreadsheets/d/e/2PACX-1vQjUc5KML1JztgXHOK5601PaQEmxIJdzSIT6XWsg2zozXOuy5NQrE7zeL7HE6M-ahnizwfN4GdUqNao/pubhtml",              # <-- PASTE the sales "Data" tab link here (Publish to web link)
+    "worksheet": "469707956",       # <-- gid of the "Data" tab
+}
+SHEETS["cust_target"] = {   # OPTIONAL: columns MONTH | DEPARTMENT | TARGET KG
+    "type": "custtarget",
+    "url": "https://docs.google.com/spreadsheets/d/e/2PACX-1vQjUc5KML1JztgXHOK5601PaQEmxIJdzSIT6XWsg2zozXOuy5NQrE7zeL7HE6M-ahnizwfN4GdUqNao/pubhtml",              # <-- leave empty until you have a target sheet
+    "worksheet": "469707956",
+}
+
+
+@st.cache_data(ttl=REFRESH_SECONDS - 5, show_spinner=False)
+def _fetch_plain_cached(url, gid, header_hint):
+    base = url.split("/pub")[0]
+    data = _http_get(f"{base}/pub?output=csv&gid={gid}")
+    if data.lstrip()[:1] == b"<":
+        raise PermissionError("Google did not return data. Publish the tab to the web and check the gid.")
+    df = _frame_from_csv(data, header_hint=header_hint)
+    df.columns = [str(c).strip().upper() for c in df.columns]
+    return df, datetime.datetime.now(IST)
+
+
+@st.cache_data(ttl=REFRESH_SECONDS - 5, show_spinner=False)
+def _fetch_custsale_cached(url, gid):
+    df, fetched = _fetch_plain_cached(url, gid, "DEPARTMENT")
+    txt = df["DATE"].astype(str).str.strip()
+    d = pd.to_datetime(txt, format="%d-%b-%y", errors="coerce")
+    d = d.fillna(pd.to_datetime(txt, format="%d/%m/%Y", errors="coerce"))     # some rows are written 7/2/2026
+    df = df[d.notna()].copy()
+    df["_date"] = d[d.notna()].dt.date
+    df["_kg"] = _num(df["WEIGHT"]).fillna(0.0)
+    return df, fetched
+
+
+_get_sheet_before_cust = get_sheet
+def get_sheet(name):
+    cfg = SHEETS.get(name) if isinstance(name, str) else None
+    if not (cfg and cfg.get("type") in ("custsale", "custtarget")):
+        return _get_sheet_before_cust(name)
+    url = (cfg.get("url") or "").strip()
+    if not url:
+        return None, f"Google Sheet link missing: paste it in SHEETS['{name}']['url']", None
+    try:
+        if cfg["type"] == "custsale":
+            df, fetched = _fetch_custsale_cached(url, cfg.get("worksheet", "0"))
+            st.session_state.setdefault("_last_good", {})[name] = (df, fetched)
+        else:
+            df, fetched = _fetch_plain_cached(url, cfg.get("worksheet", "0"), "DEPARTMENT")
+        return df, None, fetched
+    except Exception as exc:
+        return None, f"{type(exc).__name__}: {exc}", None
+
+
+def _cust_targets(day):
+    """{DEPARTMENT: target kg} for the selected month. Empty if no target sheet."""
+    t, _err, _ = get_sheet("cust_target")
+    if t is None or not {"MONTH", "DEPARTMENT", "TARGET KG"} <= set(t.columns):
+        return {}
+    t = t[t["MONTH"].astype(str).str.strip().str.upper() == f"{day:%b-%y}".upper()]
+    kg = _num(t["TARGET KG"]).fillna(0.0)
+    return kg.groupby(t["DEPARTMENT"].astype(str).str.strip().str.upper()).sum().to_dict()
+
+
+def customer_target_card(df, day):
+    m_start, m_end = _month_range(day)
+    mon = df[(df["_date"] >= m_start) & (df["_date"] <= m_end)]
+    if mon.empty:
+        return {"value": "0 Kg", "desc": f"No sale rows in {day:%b-%Y}", "color": GREY}
+
+    # if a CUSTOMER column is added to the sheet later, it is used automatically
+    by = next((c for c in ("CUSTOMER", "CUSTOMER NAME", "PARTY NAME", "PARTY") if c in mon.columns), "DEPARTMENT")
+    targets = _cust_targets(day) if by == "DEPARTMENT" else {}
+
+    def line(g):
+        return f"{len(g):,} Bundles | {g['_kg'].sum():,.0f} Kg"
+
+    def split(g, col):
+        if col not in g.columns:
+            return []
+        parts = sorted(g.groupby(col), key=lambda x: x[1]["_kg"].sum(), reverse=True)
+        return [(f"{col.title()}: {k or '-'}", line(v)) for k, v in parts]
+
+    groups = {str(k).strip().upper(): v for k, v in mon.groupby(by)}
+    names = sorted(set(groups) | set(targets),
+                   key=lambda n: groups[n]["_kg"].sum() if n in groups else 0, reverse=True)
+
+    drill = []
+    for n in names:
+        g = groups.get(n, mon.iloc[0:0])
+        kg, tg = float(g["_kg"].sum()), float(targets.get(n, 0))
+        label = f"📦 {n.title()} — {kg:,.0f} Kg"
+        rows = [("Total sale", line(g))]
+        if tg:
+            label += f" ({kg / tg * 100:.0f}%)"
+            rows += [("Target", f"{tg:,.0f} Kg"), ("Balance", f"{max(tg - kg, 0):,.0f} Kg")]
+        rows += split(g, "ITEM") + split(g, "SHED") + split(g, "GRADE")
+        drill.append((label, rows))
+
+    last = mon["_date"].max()
+    day_kg = float(mon[mon["_date"] == last]["_kg"].sum())
+    total_kg = float(mon["_kg"].sum())
+    metrics = [(f"{total_kg:,.0f}", "Month Kg"), (f"{len(mon):,}", "Month Bundles"),
+               (f"{day_kg:,.0f}", f"{last:%d-%m} Kg")]
+    total_tg = float(sum(targets.values()))
+    done_kg = sum(float(groups[n]["_kg"].sum()) for n in targets if n in groups)    # only departments with a target
+    metrics.append((f"{done_kg / total_tg * 100:.1f}%", "Achievement") if total_tg else ("—", "Target not added"))
+
+    return {
+        "value": f"{total_kg:,.0f} Kg",
+        "desc": f"{by.title()} wise sale · {day:%b-%Y} (up to {last:%d-%b})",
+        "color": BLUE,
+        "metrics": metrics,
+        "drill": drill,
+        "drill_heading": "Item, shed and grade wise",
+    }
+
+
+_compute_kpi_cust = compute_kpi
+def compute_kpi(df, spec, day, *a, **k):
+    if spec.get("calc") == "sales_cust_target":
+        return customer_target_card(df, day)
+    return _compute_kpi_cust(df, spec, day, *a, **k)
+
+
+KPI_SOURCES[("other", "Customer-wise Target vs Sale")] = {"sheet": "cust_sale", "calc": "sales_cust_target"}
 # ====================================================================
 # ADD-ON (additive): SPEED  ->  parallel download + background refresh
 # ====================================================================
