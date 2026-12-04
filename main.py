@@ -8573,6 +8573,9 @@ def finance_gt90_month_card(day):
     ]
     res["metrics"] = res["metrics"][:1]    # keep only the "% of DRS" box
     res["extra"] = " | ".join(f"{name}: {amount}" for amount, name in amounts)  # for the chatbot
+    res["below"] = (res["desc"], res["color"], res["sections"])  # shown under the buttons
+    res["desc"] = " "
+    res["sections"] = [("", [])]
     return res
 @st.fragment
 def render_kpi(dept_key, idx, title, desc):
@@ -8810,6 +8813,13 @@ def render_kpi(dept_key, idx, title, desc):
                     with st.container(key=f"gtbtn_{color}"):
                         with st.popover(button_label, use_container_width=True):
                             st.markdown(_sections_html([(heading, rows)]), unsafe_allow_html=True)
+                if res.get("below"):
+                    below_desc, below_color, below_sections = res["below"]
+                    st.markdown(
+                        f'<div class="kpi-desc" style="color:{below_color};">{below_desc}</div>'
+                        + _sections_html(below_sections),
+                        unsafe_allow_html=True,
+                    )
 
             if res is not None and res.get("details"):
                 with st.expander("📋 View Full Details"):
