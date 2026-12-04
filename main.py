@@ -8530,6 +8530,50 @@ MISSING_SOURCE.update({
     ("safety", "Drills Safety"): "Safety sheet is not connected yet",
     ("safety", "Trainings Conducted"): "Safety sheet is not connected yet",
 })
+# ====================================================================
+# ADD-ON: Solar Reading card (OTHERS) - data source not connected yet
+# ====================================================================
+_dept_by_key("other")["kpis"].append(("Solar Reading", "Solar power reading"))
+MISSING_SOURCE[("other", "Solar Reading")] = "Solar reading sheet is not connected yet"
+
+# ====================================================================
+# ADD-ON: Finance ageing buttons (61-120 / >120 / >180 Days)
+# ====================================================================
+st.markdown(
+    """
+    <style>
+    div[class*="st-key-gtbtn_"] { height: auto !important; flex: 0 0 auto !important; }
+
+    div[class*="st-key-gtbtn_orange"] div[data-testid="stPopover"] button[data-testid="stPopoverButton"] {
+        background: #EA580C !important;
+    }
+    div[class*="st-key-gtbtn_red"] div[data-testid="stPopover"] button[data-testid="stPopoverButton"] {
+        background: #DC2626 !important;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+_gt90_card_original = finance_gt90_month_card
+
+
+def finance_gt90_month_card(day):
+    res = _gt90_card_original(day)
+    if not res or len(res.get("metrics", [])) < 4 or len(res.get("details", [])) < 5:
+        return res
+
+    amounts = res["metrics"][1:4]          # (amount, bucket name)
+    party_lists = res["details"][2:5]      # (heading, party rows)
+    colors = ["default", "orange", "red"]
+
+    res["buckets"] = [
+        (color, f"👥 {name} · {amount}", heading, rows)
+        for color, (amount, name), (heading, rows) in zip(colors, amounts, party_lists)
+    ]
+    res["metrics"] = res["metrics"][:1]    # keep only the "% of DRS" box
+    res["extra"] = " | ".join(f"{name}: {amount}" for amount, name in amounts)  # for the chatbot
+    return res
 @st.fragment
 def render_kpi(dept_key, idx, title, desc):
     """One KPI block, fully independent: own source, own dates, own dropdown, own errors."""
@@ -8761,6 +8805,11 @@ def render_kpi(dept_key, idx, title, desc):
                 label = f"Month {chosen:%b-%Y}"
             if res is not None and dept_key == "production":
                 res = _prod_add_tiles(res, title, chosen)
+            if res is not None and res.get("buckets"):
+                for color, button_label, heading, rows in res["buckets"]:
+                    with st.container(key=f"gtbtn_{color}"):
+                        with st.popover(button_label, use_container_width=True):
+                            st.markdown(_sections_html([(heading, rows)]), unsafe_allow_html=True)
 
             if res is not None and res.get("details"):
                 with st.expander("📋 View Full Details"):
