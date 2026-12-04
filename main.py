@@ -8728,6 +8728,7 @@ def render_kpi(dept_key, idx, title, desc):
             months = months_with_data + other_months
 
             # Local dropdown
+            
             mcol, dcol = st.columns([1, 1], gap="small")
             
             # Set default local month to Global Month if it exists in this card's data
