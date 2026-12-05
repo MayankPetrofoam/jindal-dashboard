@@ -8535,6 +8535,9 @@ MISSING_SOURCE.update({
 # ====================================================================
 _dept_by_key("other")["kpis"].append(("Solar Reading", "Solar power reading"))
 MISSING_SOURCE[("other", "Solar Reading")] = "Solar reading sheet is not connected yet"
+# ADD-ON: Cover card in PRODUCTION (data source not connected yet)
+_dept_by_key("production")["kpis"].append(("Cover", "Cover production"))
+MISSING_SOURCE[("production", "Cover")] = "Cover data source is not connected yet"
 
 # ====================================================================
 # ADD-ON: Finance ageing buttons (61-120 / >120 / >180 Days)
@@ -10385,6 +10388,63 @@ if _STORE["data"]:
     st.caption(f"Oldest file copy downloaded at {datetime.datetime.fromtimestamp(_oldest, IST):%d-%m %H:%M:%S} IST")
 if _STORE["failed"]:
     st.warning(f"{len(_STORE['failed'])} file(s) could not be downloaded. Older data is shown where available.")
+# ====================================================================
+# ADD-ON: Freight Report - new box order and extra-cost-only details
+# ====================================================================
+def _freight_extra_cost_details(df, day):
+    """List only the freight entries where actual rate is higher than standard rate."""
+    import html as _html
+    esc = lambda x: _html.escape(str(x))
+
+    sub = df[(df["_date"] >= day.replace(day=1)) & (df["_date"] <= day)]
+    norm = lambda s: re.sub(r"[^A-Z]", "", str(s).upper())
+    cols = {}
+    for c in sub.columns:
+        cols.setdefault(norm(c), c)
+
+    c_std, c_act = cols.get("STDRATE"), cols.get("ACTRATE")
+    if not c_std or not c_act:
+        return []
+
+    def text(row, key):
+        col = cols.get(key)
+        value = str(row[col]).strip() if col else ""
+        return esc(value) if value else "-"
+
+    std = _num(sub[c_std]).fillna(0.0)
+    act = _num(sub[c_act]).fillna(0.0)
+    extra = act - std
+    over = extra[extra > 0].sort_values(ascending=False)
+
+    rows = []
+    for i in over.index:
+        r = sub.loc[i]
+        rows.append((
+            f"Inv {text(r, 'INVNO')} · {r['_date']:%d-%b} · {text(r, 'STATION')}, {text(r, 'STATE')}",
+            f"{text(r, 'TRANSPORTERNAME')} · {text(r, 'VEHICLE')}<br>"
+            f"Std {_inr(std[i])} | Actual {_inr(act[i])} | Extra {_inr(extra[i])}",
+        ))
+
+    if rows:
+        rows.append(("TOTAL EXTRA COST", _inr(over.sum())))
+    else:
+        rows.append(("No extra cost this month", "✅"))
+
+    return [(f"🔻 Freight with extra cost ({len(over)} trips)", rows)]
+
+
+_compute_kpi_freight = compute_kpi
+def compute_kpi(df, spec, day, *a, **k):
+    res = _compute_kpi_freight(df, spec, day, *a, **k)
+    if spec.get("calc") != "freight_mtd" or not res or not res.get("metrics"):
+        return res
+
+    boxes = {m[1]: m for m in res["metrics"]}
+    order = ["Std Rate Total", "Actual Total", "Net (Std - Act)",
+             "Extra Cost", "Savings", "Over-rate Trips"]
+    res["metrics"] = [boxes[name] for name in order if name in boxes]   # Paid and Pending Bal. are left out
+    res["details"] = _freight_extra_cost_details(df, day)
+    return res
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
 _chat_slot = st.container()
