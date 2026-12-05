@@ -26,6 +26,22 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="collapsed",
 )
+# ADD-ON: read files from a private GitHub repo (token is kept in Secrets)
+import urllib.request
+
+
+class _GitHubAuth(urllib.request.BaseHandler):
+    def __init__(self, token):
+        self.token = token
+
+    def https_request(self, req):
+        if req.host == "raw.githubusercontent.com":
+            req.add_unredirected_header("Authorization", "token " + self.token)
+        return req
+
+
+if "GITHUB_TOKEN" in st.secrets:
+    urllib.request.install_opener(urllib.request.build_opener(_GitHubAuth(st.secrets["GITHUB_TOKEN"])))
 
 # ====================================================================
 # 2. CUSTOM CSS  (unchanged look; per-KPI date box removed, date line added)
@@ -10445,6 +10461,29 @@ def compute_kpi(df, spec, day, *a, **k):
     res["metrics"] = [boxes[name] for name in order if name in boxes]   # Paid and Pending Bal. are left out
     res["details"] = _freight_extra_cost_details(df, day)
     return res
+# ADD-ON: department-wise secret links
+def _role_from_link():
+    key = st.query_params.get("key", "")
+    for role, saved in dict(st.secrets.get("dept_links", {})).items():
+        if key and key == str(saved):
+            return role
+    st.error("This link is not valid. Please ask for your department link.")
+    st.stop()
+
+
+_role = _role_from_link()
+
+if _role != "all":
+    DEPARTMENTS[:] = [d for d in DEPARTMENTS if d["key"] == _role]
+
+    def dashboard_body():             # team view: only its own department
+        st.session_state["_errors"] = {}
+        if st.button("🔄 Refresh now", key="_team_refresh"):
+            _speed_refresh_now()
+            st.cache_data.clear()
+            st.rerun()
+        for dept in DEPARTMENTS:
+            render_department(dept)
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
 _chat_slot = st.container()
