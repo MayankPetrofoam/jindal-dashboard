@@ -2705,9 +2705,95 @@ def pillow_card(day):
         "sections": [(f"🗓 Month {day:%b-%y}", rows(d_mon))],
         "details": [(f"📆 Total ({first:%d-%m-%y} to {last:%d-%m-%y})", rows(d_all))],
     }
-
-
 def mattress_card(day):
+    """Mattress card: H shed production only (Prod. Summary). No yield."""
+    y_df, err, _ = get_sheet("prod_summary")
+    if y_df is None:
+        return {"value": "Error", "desc": f"Data error: {err}", "color": RED}
+
+    h = shed_rows(y_df, "H")                       # only H shed rows
+    m_start, m_end = _month_range(day)
+    a_day = pillow_agg(h[h["_date"] == day])
+    a_mon = pillow_agg(h[(h["_date"] >= m_start) & (h["_date"] <= m_end)])
+    a_all = pillow_agg(h)
+
+    def rows(a):
+        return [
+            ("Bundles", f"{a['bdl']:,}"),
+            ("Sheets", f"{a['sheets']:,.0f}"),
+            ("Weight", f"{a['kg'] / 1000:,.3f} Tons"),
+        ]
+
+    details = []
+    if not h.empty:
+        details.append((f"📆 Total ({h['_date'].min():%d-%m-%y} to {h['_date'].max():%d-%m-%y})", rows(a_all)))
+
+    return {
+        "value": f"{a_day['bdl']:,} Bdls | {a_day['sheets']:,.0f} Sheets",
+        "desc": "Mattress production (H shed)",
+        "color": BLUE,
+        "metrics": [
+            (f"{a_day['bdl']:,}", "Bundles"),
+            (f"{a_day['sheets']:,.0f}", "Sheets"),
+            (f"{a_day['kg'] / 1000:,.3f}", "Total Tons"),
+        ],
+        "sections": [(f"🗓 Month {day:%b-%y}", rows(a_mon))],
+        "details": details,
+    }
+def mattress_cutting_card(day):
+    """Mattress Cutting card: M shed production (Prod. Summary) + M shed yield (M-Shed file)."""
+    y_df, err, _ = get_sheet("prod_summary")
+    if y_df is None:
+        return {"value": "Error", "desc": f"Data error: {err}", "color": RED}
+
+    mrows = shed_rows(y_df, "M")                   # only M shed rows
+    m_start, m_end = _month_range(day)
+    a_day = pillow_agg(mrows[mrows["_date"] == day])
+    a_mon = pillow_agg(mrows[(mrows["_date"] >= m_start) & (mrows["_date"] <= m_end)])
+    a_all = pillow_agg(mrows)
+
+    m_df, m_err, _ = get_sheet("m_yield")
+    dy = None
+    if m_df is not None:
+        m_day_data = m_df[m_df["_date"] == day]
+        if not m_day_data.empty and m_day_data["kg"].sum() > 0:
+            dy = d_yield(m_df, day, day)
+    my = d_yield(m_df, m_start, m_end) if m_df is not None else None
+
+    def ys(r):
+        return f"{r['pct']:.2f}%" if r else "no data"
+
+    def rows(a):
+        return [
+            ("Bundles", f"{a['bdl']:,}"),
+            ("Sheets", f"{a['sheets']:,.0f}"),
+            ("Weight", f"{a['kg'] / 1000:,.3f} Tons"),
+        ]
+
+    details = []
+    if not mrows.empty:
+        details.append((f"📆 Total ({mrows['_date'].min():%d-%m-%y} to {mrows['_date'].max():%d-%m-%y})", rows(a_all)))
+    if dy:
+        details.append((f"⚖ M Shed grade-wise · {day:%d-%m-%y}",
+                        [(k.title(), f"{v:,.1f} kg") for k, v in dy["by_item"].items() if v > 0]))
+
+    return {
+        "value": f"{ys(dy)} Yield | {a_day['bdl']:,} Bdls | {a_day['sheets']:,.0f} Sheets",
+        "desc": "Mattress cutting production & yield (M shed)" if m_df is not None
+                else f"⚠ M-Shed yield not found: {m_err}",
+        "color": BLUE if m_df is not None else AMBER,
+        "metrics": [
+            (f"{dy['pct']:.2f}%" if dy else "—", "Yield", "yield"),
+            (f"{a_day['bdl']:,}", "Bundles"),
+            (f"{a_day['sheets']:,.0f}", "Sheets"),
+            (f"{a_day['kg'] / 1000:,.3f}", "Total Tons"),
+        ],
+        "sections": [(f"🗓 Month {day:%b-%y}", [("Yield", ys(my))] + rows(a_mon))],
+        "details": details,
+    }
+
+
+def mattress_card_old(day):
     """Mattress: production (bundles / sheets / weight) Prod. Summary se (H+M combined), Yield M-Shed se."""
     y_df, err, _ = get_sheet("prod_summary")
     if y_df is None:
@@ -3838,6 +3924,8 @@ def compute_kpi(df, spec, day):
     # ---------- PRODUCTION: MATTRESS (H shed production + M-Shed yield) ----------
     if calc == "mattress_sum":
         return mattress_card(day)
+    if calc == "mattress_cut_sum":
+        return mattress_cutting_card(day)
     # ---------- PRODUCTION: SCRAP (O Shed) ----------
     if calc == "scrap_sum":
         return scrap_card(day)
@@ -5378,7 +5466,8 @@ KPI_SOURCES = {
     ("production", "Total Production & Yield"): {"sheet": "production_logs", "calc": "prod_log", "type": "total"},
     ("production", "Bdls & Yield"):      {"sheet": "bdls_de", "calc": "bdls_de"},
     ("production", "Rolls & Yield"):     {"sheet": "rolls_bc", "calc": "rolls_bc"},
-    ("production", "Mattress & Yield"):  {"sheet": "prod_summary", "calc": "mattress_sum"},
+    ("production", "Mattress"):          {"sheet": "prod_summary", "calc": "mattress_sum"},
+    ("production", "Mattress Cutting"):  {"sheet": "prod_summary", "calc": "mattress_cut_sum"},
     ("production", "Pillow & Yield"):    {"sheet": "prod_summary", "calc": "pillow_sum"},
     ("production", "Mould"): {"sheet": "prod_summary", "calc": "mould_sum"},
     ("production", "Bonded"): {"sheet": "prod_summary", "calc": "bonded_sum"},
@@ -5571,7 +5660,8 @@ DEPARTMENTS = [
             ("Total Production & Yield", "All products aggregated"),
             ("Bdls & Yield", "Bundle production"),
             ("Rolls & Yield", "Roll production"),
-            ("Mattress & Yield", "Mattress production"),
+            ("Mattress", "Mattress production (H shed)"),
+            ("Mattress Cutting", "Mattress cutting production & yield (M shed)"),
             ("Pillow & Yield", "Pillow production"),
             ("Mould", "Mould production (J Shed)"),
             ("Bonded", "Bonded production (A Shed)"),
@@ -8150,7 +8240,8 @@ PROD_CARD_MAP = {
     "ROLLS & YIELD":    [("Peeling", "PEELING", ["PEELING"]), ("Looper", "LOOPER", ["LOOPER"])],
     "BDLS & YIELD":     [("D Shed", "SHED D", ["D SHED", "SHED D"]), ("E Shed", "SHED E", ["E SHED", "SHED E"])],
     "ROLLPACK & YIELD": [("Emma", "EMMA", ["EMMA"])],
-    "MATTRESS & YIELD": [("Mattress", "MATTERESS", ["MATTRESS", "MATTERESS"])],
+    "MATTRESS":         [("Mattress", "MATTERESS", ["MATTRESS", "MATTERESS"])],
+    "MATTRESS CUTTING": [("Mattress Cutting", "CUTTING", ["CUTTING"])],
     "PILLOW & YIELD":   [("Pillow", "PILLOW", ["PILLOW"])],
     "MOULD":            [("Mould", "MOULD", ["MOULD"])],
     "BONDED":           [("Bonded", "BONDED", ["BOUND", "BONDED"])],
@@ -8754,10 +8845,17 @@ def render_kpi(dept_key, idx, title, desc):
                       chosen.strftime(DATE_FMT))
                 return
 
-            # MATTRESS: dates = H shed production dates + M-Shed yield dates
+            # MATTRESS (H shed): dates = H shed production dates only
             if spec.get("calc") == "mattress_sum":
                 _h = shed_rows(df, "H")
                 _dset = set(_h["_date"].dropna().unique())
+                if _dset:
+                    dates = sorted(_dset, reverse=True)
+
+            # MATTRESS CUTTING (M shed): dates = M shed production dates + M-Shed yield dates
+            if spec.get("calc") == "mattress_cut_sum":
+                _mm = shed_rows(df, "M")
+                _dset = set(_mm["_date"].dropna().unique())
                 _m, _e, _t = get_sheet("m_yield")
                 if _m is not None:
                     _dset |= set(_m["_date"].dropna().unique())
