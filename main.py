@@ -9458,7 +9458,9 @@ def render_chatbot():
             snap = "\n".join(st.session_state.get("_snap", {}).values())
             system = ("You are the data assistant of Jindal Petrofoam's management dashboard. "
                       "Answer ONLY from the dashboard data below. If the answer is not in the data, say so. "
-                      "Reply in the same language the user writes in. Keep answers short.\n\n"
+                      "LANGUAGE RULE: Always reply in plain English only. Never use Hindi or Hinglish words in your answer, "
+                      "even if the user writes in Hindi or Hinglish. Understand the question in any language, but answer in English. "
+                      "Keep answers short.\n\n"
                       "DASHBOARD DATA:\n" + snap)
             msgs = [{"role": r if r == "user" else "assistant", "content": t} for r, t in hist[-10:]]
             payload = {
