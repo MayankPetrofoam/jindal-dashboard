@@ -6847,22 +6847,38 @@ def maint_breakdown_card(df, day):
 
 _PM_MONTHS = ["JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER",
               "OCTOBER", "NOVEMBER", "DECEMBER"]
+_PM_MON_ALIASES = {}
+for _i, _n in enumerate(_PM_MONTHS, 1):
+    _PM_MON_ALIASES[_n] = _i
+    _PM_MON_ALIASES[_n[:3]] = _i
+_PM_MON_ALIASES["SEPT"] = 9
+
+
+def _pm_month_no(text):
+    t = re.sub(r"[\s\-'/.]+", " ", str(text).strip().upper()).strip()
+    t = re.sub(r"\s*\d{2,4}$", "", t).strip()
+    return _PM_MON_ALIASES.get(t)
 
 
 
 def _pm_parse(df):
     """Preventive sheet (raw, header nahi) -> rows: month(1-12), section, machine, done(bool).
-    Machine row = col A mein month ka naam + col B mein machine naam; day columns (1..30) mein TRUE = PM ho gaya."""
-    out, section = [], ""
+    Month name col A mein (Nov / NOVEMBER / Nov-26 sab chalega). Agar col A khali ho to upar wala month maana jayega."""
+    out, section, cur_m = [], "", None
     for _, r in df.iterrows():
         a = str(r.iloc[0]).strip().upper() if pd.notna(r.iloc[0]) else ""
         b = str(r.iloc[1]).strip() if pd.notna(r.iloc[1]) else ""
-        if a in _PM_MONTHS:
+        mno = _pm_month_no(a)
+        if mno:
+            cur_m = mno
+        elif not a and b and cur_m:
+            mno = cur_m                      # month cell blank -> same month as the row above
+        if mno:
             if b:
                 days = [str(x).strip().upper() for x in r.iloc[2:32]]
-                out.append({"m": _PM_MONTHS.index(a) + 1, "section": section, "machine": b, "done": "TRUE" in days})
+                out.append({"m": mno, "section": section, "machine": b, "done": "TRUE" in days})
         elif a and not b and (len(r) < 3 or pd.isna(r.iloc[2])):
-            section = a.title()                     # "CURING SECTION" jaise section heading
+            section = a.title()
     return pd.DataFrame(out, columns=["m", "section", "machine", "done"])
 
 
@@ -9697,6 +9713,7 @@ OC_BOXES = [
     ("MCL",                      lambda i: i.startswith("MCL")),
     ("SILICON (ALL)",            lambda i: i.startswith("SILICON")),
     ("COLOURS (ALL)",            lambda i: i.startswith("COLOUR")),
+    ("MOULDED POLYOL MEMORY",    lambda i: ("MOULD" in i or "MOLD" in i) and "POLYOL" in i),
 ]
 
 
