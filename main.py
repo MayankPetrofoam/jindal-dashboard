@@ -4477,6 +4477,8 @@ def compute_kpi(df, spec, day):
             details.append(("📏 Density-wise MTR",
                             [(f"{d} Density", f"{dens_all[d]:,.1f} Mtr")
                              for d in sorted(dens_all.index, key=_dkey) if d and d != "nan"]))
+        # Grade + Density on top, Grade-wise below it
+        details.sort(key=lambda d: 0 if "Grade + Density" in d[0] else (1 if "Grade-wise" in d[0] else 2))
 
         # Har list ke aakhir mein TOTAL (taaki sum seedha check ho sake)
         details = [(h, rows + [("TOTAL", f"{total_mtr:,.1f} Mtr")]) for h, rows in details]
@@ -6847,6 +6849,7 @@ _PM_MONTHS = ["JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "A
               "OCTOBER", "NOVEMBER", "DECEMBER"]
 
 
+
 def _pm_parse(df):
     """Preventive sheet (raw, header nahi) -> rows: month(1-12), section, machine, done(bool).
     Machine row = col A mein month ka naam + col B mein machine naam; day columns (1..30) mein TRUE = PM ho gaya."""
@@ -8596,6 +8599,19 @@ def finance_gt90_month_card(day):
     res["desc"] = " "
     res["sections"] = [("", [])]
     return res
+_gt90_card_with_buckets = finance_gt90_month_card
+
+
+def finance_gt90_month_card(day):
+    res = _gt90_card_with_buckets(day)
+    if res and res.get("buckets"):
+        new_buckets = []
+        for color, button_label, heading, rows in res["buckets"]:
+            if rows and str(rows[-1][0]).upper() == "TOTAL":
+                rows = [("🧮 TOTAL (all parties)", rows[-1][1])] + list(rows)
+            new_buckets.append((color, button_label, heading, rows))
+        res["buckets"] = new_buckets
+    return res
 @st.fragment
 def render_kpi(dept_key, idx, title, desc):
     """One KPI block, fully independent: own source, own dates, own dropdown, own errors."""
@@ -10174,7 +10190,7 @@ def compute_kpi(df, spec, day, *a, **k):
 
 KPI_SOURCES[("safety", "Unsafe Conditions & Actions Taken")] = {"sheet": "safety_unsafe", "calc": "safety_unsafe"}
 KPI_SOURCES[("safety", "Trainings Conducted")] = {"sheet": "safety_training", "calc": "safety_training"}
-TALLY_CALCS = TALLY_CALCS + ("safety_unsafe", "safety_training")   # month dropdown only, full-month view
+TALLY_CALCS = TALLY_CALCS + ("safety_unsafe", "safety_training", "maint_pm")   # month dropdown only, full-month view
 # ====================================================================
 # ADD-ON (additive): OTHERS > Customer-wise Target vs Sale
 # ====================================================================
