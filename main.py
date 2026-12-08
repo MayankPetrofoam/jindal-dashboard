@@ -10737,7 +10737,7 @@ def render_whatsapp_summary():
         st.code(msg, language=None)       # preview, with a copy button
         number = str(st.secrets.get("wa_number", ""))
         st.link_button("✅ Open in WhatsApp",
-                       f"https://wa.me/{number}?text={urllib.parse.quote(msg)}")
+                       f"https://web.whatsapp.com/send?phone={number}&text={urllib.parse.quote(msg)}")
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
 _chat_slot = st.container()
