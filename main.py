@@ -8843,6 +8843,7 @@ def render_kpi(dept_key, idx, title, desc):
                 res = compute_kpi(df, spec, chosen)
                 _card(slot, title, res["value"], res["desc"] or desc, res["color"] or BLUE,
                       chosen.strftime(DATE_FMT))
+                      sections=res.get("sections") if spec.get("calc") == "dollar_rate" else None)
                 return
 
             # MATTRESS (H shed): dates = H shed production dates only
@@ -9644,6 +9645,64 @@ def compute_kpi(df, spec, day, *a, **k):
 
 
 KPI_SOURCES[("other", "Dollar")] = {"sheet": "manual", "calc": "dollar_rate"}
+# ===== ADD-ON: DOLLAR card with previous-day comparison and last 7 days =====
+@st.cache_data(ttl=300, show_spinner=False)
+def _usd_inr_history():
+    """Daily USD/INR closing rates from Yahoo Finance as [(date, rate)], oldest first."""
+    import json as _json
+    raw = _http_get("https://query1.finance.yahoo.com/v8/finance/chart/USDINR=X?interval=1d&range=1mo")
+    res = _json.loads(raw.decode("utf-8"))["chart"]["result"][0]
+    out = {}
+    for ts, close in zip(res["timestamp"], res["indicators"]["quote"][0]["close"]):
+        if close is None:
+            continue
+        # +2 hours keeps the correct trading date (Yahoo stamps days at London midnight)
+        d = datetime.datetime.fromtimestamp(ts + 7200, datetime.timezone.utc).date()
+        if d.weekday() < 5:          # skip Saturday and Sunday
+            out[d] = float(close)
+    return sorted(out.items())
+
+
+def _usd_change(new, old):
+    diff = round(new - old, 2)
+    if diff > 0:
+        return f"▲ Up ₹ {diff:.2f} ({diff / old * 100:+.2f}%)"
+    if diff < 0:
+        return f"▼ Down ₹ {abs(diff):.2f} ({diff / old * 100:+.2f}%)"
+    return "• No change"
+
+
+def dollar_card(day):
+    try:
+        d = _usd_inr_rate()
+    except Exception as exc:
+        return {"value": "Error", "desc": f"Dollar rate not available: {type(exc).__name__}: {exc}", "color": RED}
+    try:
+        past = [(dt, r) for dt, r in _usd_inr_history() if dt < d["time"].date()]
+    except Exception as exc:
+        log.warning("USDINR history failed: %s", exc)
+        past = []
+    stamp = f"{d['src']} · {d['time']:%d-%b %I:%M %p} IST"
+    if not past:
+        return {"value": f"₹ {d['rate']:,.2f}", "color": BLUE,
+                "desc": f"Previous day rate not available · {stamp}"}
+    prev_date, prev_rate = past[-1]
+    diff = round(d["rate"] - prev_rate, 2)
+    rows = []
+    for i in range(len(past) - 1, max(len(past) - 8, -1), -1):
+        dt, r = past[i]
+        chg = f" · {_usd_change(r, past[i - 1][1])}" if i > 0 else ""
+        rows.append((f"{dt:%d-%b (%a)}", f"₹ {r:,.2f}{chg}"))
+    return {
+        "value": f"₹ {d['rate']:,.2f}",
+        "desc": f"{_usd_change(d['rate'], prev_rate)} vs {prev_date:%d-%b} · {stamp}",
+        # Red = dollar became costlier, Green = dollar became cheaper
+        "color": RED if diff > 0 else ("#16A34A" if diff < 0 else BLUE),
+        "sections": [
+            ("📌 Previous day", [(f"{prev_date:%d-%b-%Y}", f"₹ {prev_rate:,.2f}")]),
+            ("📅 Last 7 days", rows),
+        ],
+    }
 # ====================================================================
 # ADD-ON: TALLY-STOCK CARDS (Other Chemicals, Consumables, Packaging Material, Inventory Others)
 #   Sheet format (Tally export): GROUP | ITEM NAME | MONTH | Dr/Cr | OPN.QTY | RECD.QTY | ISSD.QTY | SOLD.QTY | Dr/Cr | CLS.QTY | ...
