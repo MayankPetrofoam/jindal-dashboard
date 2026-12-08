@@ -10677,11 +10677,73 @@ if _role != "all":
             st.rerun()
         for dept in DEPARTMENTS:
             render_department(dept)
+# ===== ADD-ON: WhatsApp management summary =====
+import urllib.parse
+
+# Cards to include in the message. Names must match the card titles.
+WA_CARDS = {
+    "🧪 FOAMING": ["Tonnage Foaming", "LB Stock", "Poly Stock", "TDI Balance", "Pop Polymer"],
+    "⚙️ PRODUCTION": ["Total Production & Yield"],
+    "🚚 SERVICEABILITY": ["Serviceability %"],
+    "🏦 FINANCE": ["Total Drs & Crs", "Receivable / Payable Days",
+                   "Total Amt Received / Paid", "Greater Than 90 / 180 Days"],
+}
+WA_SKIP_BOXES = ("AVG MANPOWER", "TARGET")      # boxes not needed in the message
+
+
+def _wa_text(x):
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", str(x))).strip()
+
+
+_card_before_wa = _card
+def _card(slot, title, value, desc, color, date_text=None, error=False, extra=None,
+          metrics=None, sections=None):
+    # Remember what each card shows, so the message matches the dashboard
+    if str(value) != "Loading…":
+        boxes = [f"{_wa_text(m[1])}: {_wa_text(m[0])}" for m in (metrics or [])
+                 if not any(s in _wa_text(m[1]).upper() for s in WA_SKIP_BOXES)]
+        st.session_state.setdefault("_wa", {})[str(title).upper()] = {
+            "ok": not error and str(value) not in ("Not connected", "Data unavailable"),
+            "text": " | ".join(boxes) if boxes else _wa_text(value),
+            "date": _wa_text(date_text or ""),
+            "extra": _wa_text(extra or ""),
+        }
+    return _card_before_wa(slot, title, value, desc, color, date_text, error, extra, metrics, sections)
+
+
+def _wa_message():
+    data = st.session_state.get("_wa", {})
+    lines = ["*JINDAL PETROFOAM - Daily Summary*",
+             f"{datetime.datetime.now(IST):%d-%m-%Y %I:%M %p}"]
+    for heading, titles in WA_CARDS.items():
+        lines += ["", f"*{heading}*"]
+        for title in titles:
+            c = data.get(title.upper())
+            if not c or not c["ok"]:
+                lines.append(f"• {title}: data not available")
+                continue
+            date = f" ({c['date']})" if c["date"] else ""
+            lines.append(f"• {title}{date}: {c['text']}")
+            if title == "Greater Than 90 / 180 Days" and c["extra"]:
+                lines.append(f"   {c['extra']}")
+    return "\n".join(lines)
+
+
+def render_whatsapp_summary():
+    if _role != "all":                    # only the full-access link can send
+        return
+    if st.button("📲 Prepare WhatsApp message", key="_wa_prepare"):
+        msg = _wa_message()
+        st.code(msg, language=None)       # preview, with a copy button
+        number = str(st.secrets.get("wa_number", ""))
+        st.link_button("✅ Open in WhatsApp",
+                       f"https://wa.me/{number}?text={urllib.parse.quote(msg)}")
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
 _chat_slot = st.container()
 render_chatbot()
 dashboard_body()
+render_whatsapp_summary()
 render_top_problems(_alert_slot)          # naya
 
 st.markdown(
