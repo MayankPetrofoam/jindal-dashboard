@@ -5291,8 +5291,6 @@ SHEETS = {
     "hr_manpower": {
         "url": "https://docs.google.com/spreadsheets/d/e/2PACX-1vSy_J-WPFhMbWa5XoyOxzpSsfDPyokdjBlQo9_htna7RK-cdemsuDtpxYUTQB7jouJbX0bfohKjk7UJ/pubhtml",
         "worksheet": "809279940",
-        "date_col": "DATE",
-        "dayfirst": True,
     },
     "projects_data": {
         "type": "excel",
