@@ -3498,9 +3498,9 @@ def finance_dispute_card(day):
 # HR (Google Sheet "Publish to web" se): Manpower, Overtime, Staff/Helper/Supervisor %, Dept-wise
 # ====================================================================
 # Teeno ke link alag-alag (Google Sheet > Publish to web wale link)
-HR_PUB_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vQSzgc1P_NlZIKyfqO1IEhn2DinG1MlWTGYXsl7WLsQe-hQJa5iDClXRZReUAIkHg/pubhtml"
-HR_OT_PUB_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vQSzgc1P_NlZIKyfqO1IEhn2DinG1MlWTGYXsl7WLsQe-hQJa5iDClXRZReUAIkHg/pubhtml"
-HR_STAFF_PUB_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vQSzgc1P_NlZIKyfqO1IEhn2DinG1MlWTGYXsl7WLsQe-hQJa5iDClXRZReUAIkHg/pubhtml"
+HR_PUB_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSy_J-WPFhMbWa5XoyOxzpSsfDPyokdjBlQo9_htna7RK-cdemsuDtpxYUTQB7jouJbX0bfohKjk7UJ/pubhtml"
+HR_OT_PUB_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSy_J-WPFhMbWa5XoyOxzpSsfDPyokdjBlQo9_htna7RK-cdemsuDtpxYUTQB7jouJbX0bfohKjk7UJ/pubhtml"
+HR_STAFF_PUB_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSy_J-WPFhMbWa5XoyOxzpSsfDPyokdjBlQo9_htna7RK-cdemsuDtpxYUTQB7jouJbX0bfohKjk7UJ/pubhtml"
 HR_TAB_MANPOWER = "DEPTT"
 HR_TAB_OVERTIME = "OVERTIME"
 HR_TAB_STAFF = "MASTER"
@@ -5289,7 +5289,7 @@ SHEETS = {
     },
 
     "hr_manpower": {
-        "url": "https://docs.google.com/spreadsheets/d/e/2PACX-1vR4PjMPwxSrMxWE010j_3E4TXjUmmHo9nERPYUcTKfrHE9C_NeR-HbC50QrpKc8Yw/pubhtml",
+        "url": "https://docs.google.com/spreadsheets/d/e/2PACX-1vSy_J-WPFhMbWa5XoyOxzpSsfDPyokdjBlQo9_htna7RK-cdemsuDtpxYUTQB7jouJbX0bfohKjk7UJ/pubhtml",
         "worksheet": "1154348919",
         "date_col": "DATE",
         "dayfirst": True,
@@ -5789,7 +5789,7 @@ DEPARTMENTS = [
         ],
         "links": [
             ("📊 HR Dashboard (Power BI)", "https://app.powerbi.com/groups/me/reports/cbf9f67e-2ffb-4f44-beaa-b7a4f07d414a/827805f62902ee6ea980?experience=power-bi"),
-            ("📋 Attendance Sheet (Google Sheets)", "https://docs.google.com/spreadsheets/d/e/2PACX-1vR4PjMPwxSrMxWE010j_3E4TXjUmmHo9nERPYUcTKfrHE9C_NeR-HbC50QrpKc8Yw/pubhtml"),
+            ("📋 Attendance Sheet (Google Sheets)", "https://docs.google.com/spreadsheets/d/e/2PACX-1vSy_J-WPFhMbWa5XoyOxzpSsfDPyokdjBlQo9_htna7RK-cdemsuDtpxYUTQB7jouJbX0bfohKjk7UJ/pubhtml"),
         ],
     },
     {
