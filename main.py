@@ -6994,13 +6994,17 @@ def maint_pm_card(df, day):
         mrows.append((mname(m), f"{f['done'].mean() * 100:.1f}%  ({int(f['done'].sum())}/{len(f)} machines)"))
 
     sec_done = [(s or "-", f"{int(f['done'].sum())}/{len(f)} machines done") for s, f in cur.groupby("section", sort=False)]
+    pend_title = f"⏳ PM pending ({len(pend)} machines)"
+    pend_rows = [(r["machine"].title(), r["section"]) for _, r in pend.iterrows()]
     return {
         "value": f"{pct:.1f} %",
         "desc": f"{done} / {total} machines PM done · {day:%b-%y}",
         "color": BLUE if pct >= 90 else (AMBER if pct >= 70 else RED),
-        "sections": [(f"⏳ PM pending ({len(pend)} machines)", [(r["machine"].title(), r["section"]) for _, r in pend.iterrows()])] if len(pend) else [],
+        # Card front: month-wise PM %
+        "sections": [("📊 Month-wise PM %", mrows)],
+        # View Full Details: pending machines first
         "details": [
-            ("📊 Month-wise PM %", mrows),
+            (pend_title, pend_rows),
             (f"🏭 {day:%b-%y} · Section-wise (PM done)", sec_done),
             (f"✅ {day:%b-%y} · PM completed machines ({done})", [(r["machine"].title(), r["section"]) for _, r in cur[cur["done"]].iterrows()]),
         ],
