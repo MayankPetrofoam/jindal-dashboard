@@ -8842,7 +8842,7 @@ def render_kpi(dept_key, idx, title, desc):
                 chosen = dates[0]
                 res = compute_kpi(df, spec, chosen)
                 _card(slot, title, res["value"], res["desc"] or desc, res["color"] or BLUE,
-                      chosen.strftime(DATE_FMT))
+                      chosen.strftime(DATE_FMT),
                       sections=res.get("sections") if spec.get("calc") == "dollar_rate" else None)
                 return
 
