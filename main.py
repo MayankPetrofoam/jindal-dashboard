@@ -10738,6 +10738,255 @@ def render_whatsapp_summary():
         number = str(st.secrets.get("wa_number", ""))
         st.link_button("✅ Open in WhatsApp",
                        f"https://web.whatsapp.com/send?phone={number}&text={urllib.parse.quote(msg)}")
+# ====================================================================
+# ADD-ON: Department-wise WhatsApp section + Dead Stock STORE / CHEMICAL buttons
+# Paste this block after the "WhatsApp summary v2" block and before
+#   st.session_state["_alerts"] = {}
+# Nothing old is deleted; these names only extend the existing ones.
+# ====================================================================
+
+# ---------- 1. Dead Stock: STORE and CHEMICAL buttons ----------
+# A row of the old "dead_stock_store" sheet goes to CHEMICAL when its category
+# contains one of these words. Every other row goes to STORE.
+DS_CHEM_WORDS = ("CHEM",)
+
+
+def _ds_store_chem_drill():
+    """Builds the two extra buttons (STORE, CHEMICAL) from the 'dead_stock_store' sheet."""
+    df, err, _ = get_sheet("dead_stock_store")
+    if df is None:
+        msg = [("Data not available", str(err))]
+        return [("📦 STORE (data not available)", msg), ("🧪 CHEMICAL (data not available)", msg)]
+
+    base = df.iloc[:, :6]
+    if all(isinstance(c, int) for c in base.columns):
+        rows = base.values.tolist()
+    else:
+        rows = [list(base.columns)] + base.values.tolist()
+    items = [x for x in _ds_parse(rows) if x["last"] > 0]
+    last_lbl = _ds_date_label(rows[0][5])
+
+    def is_chem(x):
+        return any(w in x["cat"].upper() for w in DS_CHEM_WORDS)
+
+    def build(label, group):
+        totals = {}
+        for x in group:
+            unit = "Bdl" if x["bdl"] else x["uom"]
+            totals[unit] = totals.get(unit, 0) + x["last"]
+        total_txt = " | ".join(f"{v:,.0f} {u}" for u, v in sorted(totals.items(), key=lambda kv: -kv[1])) or "0"
+        body = []
+        for cat in sorted({x["cat"] for x in group}):
+            for x in (y for y in group if y["cat"] == cat):
+                qty = f"{x['bdl']:,.0f} Bdl · {x['last']:,.0f} Pcs" if x["bdl"] else f"{x['last']:,.0f} {x['uom']}"
+                body.append((f"{x['item']} ({cat})", qty))
+        body.append(("TOTAL", total_txt))
+        return (f"{label} — {len(group)} materials · {total_txt}", body)
+
+    store = [x for x in items if not is_chem(x)]
+    chem = [x for x in items if is_chem(x)]
+    store_lbl, store_rows = build("📦 STORE", store)
+    chem_lbl, chem_rows = build("🧪 CHEMICAL", chem)
+    return [(f"{store_lbl} · as on {last_lbl}", store_rows),
+            (f"{chem_lbl} · as on {last_lbl}", chem_rows)]
+
+
+# ---------- 2. Hook into compute_kpi ----------
+_compute_kpi_before_dsx = compute_kpi
+def compute_kpi(df, spec, day, *a, **k):
+    res = _compute_kpi_before_dsx(df, spec, day, *a, **k)
+    calc = spec.get("calc")
+
+    # Dead Stock: keep the existing buttons and add STORE and CHEMICAL after them
+    if calc == "dead_stock_fg" and res is not None:
+        res = dict(res)
+        res["drill"] = list(res.get("drill") or []) + _ds_store_chem_drill()
+        res["drill_heading"] = "Details"      # the old heading said "Grade wise and bundle wise"
+
+    # Dept-wise Report: remember the full department list for the WhatsApp message
+    if calc == "hrg_dept" and res and res.get("details"):
+        st.session_state.setdefault("_wa_details", {})["DEPT-WISE REPORT"] = res["details"]
+
+    return res
+
+
+# ---------- 3. WhatsApp: department-wise list in its own section ----------
+# Rebuild WA_CARDS so Dept-wise Report moves out of the HR block into its own block
+# (its own block keeps every WhatsApp part short enough).
+_new_cards = {}
+for _head, _titles in WA_CARDS.items():
+    if _head == "👥 HR":
+        _new_cards[_head] = [t for t in _titles if t != "Dept-wise Report"]
+        _new_cards["🏭 HR - DEPARTMENT WISE (Present | Required | OT)"] = ["Dept-wise Report"]
+    else:
+        _new_cards[_head] = _titles
+WA_CARDS = _new_cards
+
+_wa2_card_lines_base = _wa2_card_lines
+def _wa2_card_lines(title, c):
+    lines = _wa2_card_lines_base(title, c)
+    details = st.session_state.get("_wa_details", {}).get(title.upper())
+    if c and c["ok"] and details:
+        for heading, rows in details:
+            lines.append(f"   {_wa_text(heading)}")
+            for label, value in rows:
+                lines.append(f"   - {_wa_text(label)}: {_wa_text(value)}")
+    return lines
+# ====================================================================
+# ADD-ON: WhatsApp summary v2
+#   - covers every department card shown on the dashboard
+#   - shows all tiles (including Avg Manpower and Target), month totals and notes
+#   - sends to two numbers (wa_number and wa_number_2 from Secrets)
+#   - splits the message into parts, because one very long link can fail in WhatsApp
+# Nothing old is deleted: these names simply replace the older ones below this point.
+# ====================================================================
+
+# Card titles per heading. Titles must match the dashboard exactly.
+WA_CARDS = {
+    "🧪 FOAMING": ["Tonnage Foaming", "LB Stock", "Poly Stock", "TDI Balance",
+                   "Pop Polymer", "Other Chemicals"],
+    "⚙️ PRODUCTION": ["Total Production & Yield", "Bdls & Yield", "Rolls & Yield",
+                      "Mattress", "Mattress Cutting", "Pillow & Yield", "Mould",
+                      "Bonded", "Rollpack & Yield", "SCRAP"],
+    "📦 ORDER MANAGEMENT": ["Orders 0-7 Days Old", "Orders 7-14 Days Old",
+                            "Orders 14-21 Days Old", "Orders 21+ Days Old",
+                            "Orders Left (No. / Qty)", "Current Schedule",
+                            "Serviceability %", "Orders Not Approved", "PPC Wise"],
+    "💰 SALES": ["Last Day Sale (Value & Bdls)", "T/O in This Month"],
+    "🛒 PURCHASE": ["Pending PO", "Goods Below MS", "Purchase Till Date",
+                    "PO 0-15 Days Old", "PO 15-30 Days Old",
+                    "PO 30-60 Days Old", "PO 60+ Days Old"],
+    "🏬 INVENTORY": ["Dead Stock (Value & Qty)", "Total Inventory Bundles (FG)",
+                     "Consumables", "Packaging Material", "Others"],
+    "🏦 FINANCE": ["Total Drs & Crs", "Receivable / Payable Days",
+                   "Total Amt Received / Paid", "Greater Than 90 / 180 Days",
+                   "Total Due (Drs & Crs)", "CREDIT NOTE (CN)", "DEBIT NOTE (DN)",
+                   "Dispute Cases"],
+    "🔧 MAINTENANCE": ["Current Breakdown Machines", "Preventive Maintenance %",
+                       "Total Downtime"],
+    "👥 HR": ["Manpower Present & Monthly Avg", "Overtime & Monthly Avg",
+              "Staff / Helper / Supervisor %", "Dept-wise Report",
+              "Opening Pending", "Induction"],
+    "💵 OTHERS": ["Dollar"],
+}
+WA_SKIP_BOXES = ()      # empty = show every tile, including Avg Manpower and Target
+
+# Cards whose extra lines (sections) would only repeat the tiles or get too long
+WA_SKIP_SECTIONS = {"DOLLAR", "SERVICEABILITY %", "GREATER THAN 90 / 180 DAYS",
+                    "TOTAL DRS & CRS", "TOTAL DUE (DRS & CRS)",
+                    "TOTAL AMT RECEIVED / PAID", "RECEIVABLE / PAYABLE DAYS"}
+WA_MAX_ROWS = 8         # max rows taken from one section
+WA_PART_LIMIT = 2500    # max characters in one WhatsApp part
+
+
+def _wa2_section_lines(sections):
+    """Turn card sections into short single lines."""
+    lines = []
+    for heading, rows in (sections or []):
+        rows = list(rows or [])
+        if not rows:
+            continue
+        body = "; ".join(f"{_wa_text(r[0])} {_wa_text(r[1])}" for r in rows[:WA_MAX_ROWS])
+        lines.append(f"{_wa_text(heading)}: {body}")
+    return lines
+
+
+_card_before_wa2 = _card
+def _card(slot, title, value, desc, color, date_text=None, error=False, extra=None,
+          metrics=None, sections=None):
+    # Remember everything the card shows, so the message matches the dashboard
+    if str(value) != "Loading…":
+        boxes = [f"{_wa_text(m[1])}: {_wa_text(m[0])}" for m in (metrics or [])
+                 if not (len(m) > 2 and m[2] == "ghost")
+                 and not any(s in _wa_text(m[1]).upper() for s in WA_SKIP_BOXES)]
+        st.session_state.setdefault("_wa2", {})[str(title).upper()] = {
+            "ok": not error and str(value) not in ("Not connected", "Data unavailable"),
+            "value": _wa_text(value),
+            "boxes": " | ".join(boxes),
+            "date": _wa_text(date_text or ""),
+            "desc": _wa_text(desc or ""),
+            "extra": _wa_text(extra or ""),
+            "sections": [] if str(title).upper() in WA_SKIP_SECTIONS
+                        else _wa2_section_lines(sections),
+        }
+    return _card_before_wa2(slot, title, value, desc, color, date_text, error,
+                            extra, metrics, sections)
+
+
+def _wa2_card_lines(title, c):
+    """Message lines for one card."""
+    if not c or not c["ok"]:
+        return [f"• {title}: data not available"]
+    date = f" ({c['date']})" if c["date"] else ""
+    main = c["boxes"] or c["value"]
+    lines = [f"• {title}{date}: {main}"]
+    # Cards that show only one big number need the small note under it
+    if not c["boxes"] and c["desc"] and c["desc"] not in (c["value"], ""):
+        lines.append(f"   {c['desc']}")
+    if c["extra"]:
+        lines.append(f"   {c['extra']}")
+    for s in c["sections"]:
+        lines.append(f"   {s}")
+    return lines
+
+
+def _wa2_parts():
+    """Full summary split into parts, each part below WA_PART_LIMIT characters."""
+    data = st.session_state.get("_wa2", {})
+    head = ("*JINDAL PETROFOAM - Daily Summary*\n"
+            f"{datetime.datetime.now(IST):%d-%m-%Y %I:%M %p}")
+    blocks = []
+    for heading, titles in WA_CARDS.items():
+        lines = [f"*{heading}*"]
+        for title in titles:
+            lines += _wa2_card_lines(title, data.get(title.upper()))
+        blocks.append("\n".join(lines))
+
+    parts, cur = [], head
+    for block in blocks:
+        if len(cur) + len(block) + 2 > WA_PART_LIMIT and cur != head:
+            parts.append(cur)
+            cur = block
+        else:
+            cur = cur + "\n\n" + block
+    parts.append(cur)
+
+    if len(parts) > 1:      # label the later parts so the reader knows the order
+        parts = [p if i == 0 else f"*JINDAL PETROFOAM - Summary (part {i + 1} of {len(parts)})*\n\n{p}"
+                 for i, p in enumerate(parts)]
+    return parts
+
+
+def _wa2_numbers():
+    """Phone numbers from Secrets (digits only): wa_number and wa_number_2."""
+    out = []
+    for key in ("wa_number", "wa_number_2"):
+        digits = re.sub(r"\D", "", str(st.secrets.get(key, "")))
+        if digits:
+            out.append(digits)
+    return out
+
+
+def render_whatsapp_summary():
+    if _role != "all":                    # only the full-access link can send
+        return
+    if st.button("📲 Prepare WhatsApp message", key="_wa_prepare"):
+        parts = _wa2_parts()
+        numbers = _wa2_numbers()
+        if not numbers:
+            st.warning("No WhatsApp number found in Secrets (wa_number / wa_number_2).")
+        st.caption(f"Message is split into {len(parts)} part(s). "
+                   "Open each part for each number, or copy the text from the box.")
+        for i, text in enumerate(parts, 1):
+            with st.expander(f"Part {i} of {len(parts)} - preview and copy", expanded=(i == 1)):
+                st.code(text, language=None)
+            cols = st.columns(max(len(numbers), 1))
+            for col, num in zip(cols, numbers):
+                col.link_button(
+                    f"✅ Part {i} → number ending {num[-4:]}",
+                    f"https://web.whatsapp.com/send?phone={num}&text={urllib.parse.quote(text)}",
+                    use_container_width=True,
+                )
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
 _chat_slot = st.container()
