@@ -11013,6 +11013,97 @@ def _wa2_card_lines(title, c):
             for label, value in rows:
                 lines.append(f"   - {_wa_text(label)}: {_wa_text(value)}")
     return lines
+# ====================================================================
+# ADD-ON: WhatsApp summary v3 (one short message, one line per card)
+# Paste this block just above:   st.session_state["_alerts"] = {}
+# Nothing old is deleted. These names only replace the older WhatsApp ones.
+# ====================================================================
+
+# Card titles per heading. Titles must match the dashboard exactly.
+WA_CARDS = {
+    "🧪 FOAMING": ["Tonnage Foaming", "LB Stock", "Poly Stock", "TDI Balance",
+                   "Pop Polymer", "Other Chemicals"],
+    "⚙️ PRODUCTION": ["Total Production & Yield", "Bdls & Yield", "Rolls & Yield",
+                      "Mattress", "Mattress Cutting", "Pillow & Yield", "Mould",
+                      "Bonded", "Rollpack & Yield", "SCRAP"],
+    "📦 ORDER MANAGEMENT": ["Orders 0-7 Days Old", "Orders 7-14 Days Old",
+                            "Orders 14-21 Days Old", "Orders 21+ Days Old",
+                            "Orders Left (No. / Qty)", "Current Schedule",
+                            "Serviceability %", "Orders Not Approved", "PPC Wise"],
+    "💰 SALES": ["Last Day Sale (Value & Bdls)", "T/O in This Month"],
+    "🛒 PURCHASE": ["Pending PO", "Goods Below MS", "Purchase Till Date",
+                    "PO 0-15 Days Old", "PO 15-30 Days Old",
+                    "PO 30-60 Days Old", "PO 60+ Days Old"],
+    "🏬 INVENTORY": ["Dead Stock (Value & Qty)", "Total Inventory Bundles (FG)",
+                     "Consumables", "Packaging Material", "Others"],
+    "🏦 FINANCE": ["Total Drs & Crs", "Receivable / Payable Days",
+                   "Total Amt Received / Paid", "Greater Than 90 / 180 Days"],
+    "🔧 MAINTENANCE": ["Current Breakdown Machines", "Preventive Maintenance %"],
+    "👥 HR": ["Manpower Present & Monthly Avg", "Overtime & Monthly Avg",
+              "Staff / Helper / Supervisor %", "Dept-wise Report",
+              "Opening Pending", "Induction"],
+    "💵 OTHERS": ["Dollar"],
+}
+
+# Tiles that are not needed in the message
+WA_SKIP_BOXES = ("AVG MANPOWER", "TARGET")
+
+# Maximum number of tiles shown per card (default 4)
+WA_MAX_BOXES_DEFAULT = 4
+WA_MAX_BOXES = {"OTHER CHEMICALS": 2, "DEPT-WISE REPORT": 3}
+
+# Cards that also keep their extra line (same as the earlier message)
+WA_KEEP_EXTRA = {"GREATER THAN 90 / 180 DAYS"}
+
+WA_LINE_LIMIT = 150     # maximum characters in one line
+
+
+def _wa3_line(title, c):
+    """One short line for one card."""
+    if not c or not c["ok"]:
+        return f"• {title}: not available"
+    date = f" ({c['date']})" if c["date"] else ""
+    if c["boxes"]:
+        limit = WA_MAX_BOXES.get(title.upper(), WA_MAX_BOXES_DEFAULT)
+        body = " | ".join(c["boxes"].split(" | ")[:limit])
+    else:
+        body = c["value"]
+    line = f"• {title}{date}: {body}"
+    if len(line) > WA_LINE_LIMIT:
+        line = line[:WA_LINE_LIMIT - 3].rstrip() + "..."
+    if title.upper() in WA_KEEP_EXTRA and c["extra"]:
+        line += f"\n   {c['extra']}"
+    return line
+
+
+def _wa3_message():
+    """The complete summary as one single message."""
+    data = st.session_state.get("_wa2", {})
+    lines = ["*JINDAL PETROFOAM - Daily Summary*",
+             f"{datetime.datetime.now(IST):%d-%m-%Y %I:%M %p}"]
+    for heading, titles in WA_CARDS.items():
+        lines += ["", f"*{heading}*"]
+        for title in titles:
+            lines.append(_wa3_line(title, data.get(title.upper())))
+    return "\n".join(lines)
+
+
+def render_whatsapp_summary():
+    if _role != "all":                    # only the full-access link can send
+        return
+    if st.button("📲 Prepare WhatsApp message", key="_wa_prepare"):
+        msg = _wa3_message()
+        numbers = _wa2_numbers()
+        if not numbers:
+            st.warning("No WhatsApp number found in Secrets (wa_number / wa_number_2).")
+        st.code(msg, language=None)       # preview with a copy button
+        cols = st.columns(max(len(numbers), 1))
+        for col, num in zip(cols, numbers):
+            col.link_button(
+                f"✅ Send to number ending {num[-4:]}",
+                f"https://web.whatsapp.com/send?phone={num}&text={urllib.parse.quote(msg)}",
+                use_container_width=True,
+            )
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
 _chat_slot = st.container()
