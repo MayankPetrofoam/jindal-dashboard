@@ -10752,17 +10752,18 @@ for _head, _titles in WA_CARDS.items():
     else:
         _new_cards[_head] = _titles
 WA_CARDS = _new_cards
+if "_wa2_card_lines" in globals() and callable(_wa2_card_lines):
+    _wa2_card_lines_base = _wa2_card_lines
 
-_wa2_card_lines_base = _wa2_card_lines
-def _wa2_card_lines(title, c):
-    lines = _wa2_card_lines_base(title, c)
-    details = st.session_state.get("_wa_details", {}).get(title.upper())
-    if c and c["ok"] and details:
-        for heading, rows in details:
-            lines.append(f"   {_wa_text(heading)}")
-            for label, value in rows:
-                lines.append(f"   - {_wa_text(label)}: {_wa_text(value)}")
-    return lines
+    def _wa2_card_lines(title, c):
+        lines = _wa2_card_lines_base(title, c)
+        details = st.session_state.get("_wa_details", {}).get(title.upper())
+        if c and c["ok"] and details:
+            for heading, rows in details:
+                lines.append(f"  {_wa_text(heading)}")
+                for label, value in rows:
+                    lines.append(f"   - {_wa_text(label)}: {_wa_text(value)}")
+        return lines
 # ====================================================================
 # ADD-ON: WhatsApp summary v2
 #   - covers every department card shown on the dashboard
