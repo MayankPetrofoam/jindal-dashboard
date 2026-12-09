@@ -10738,76 +10738,7 @@ def render_whatsapp_summary():
         number = str(st.secrets.get("wa_number", ""))
         st.link_button("✅ Open in WhatsApp",
                        f"https://web.whatsapp.com/send?phone={number}&text={urllib.parse.quote(msg)}")
-# ====================================================================
-# ADD-ON: Department-wise WhatsApp section + Dead Stock STORE / CHEMICAL buttons
-# Paste this block after the "WhatsApp summary v2" block and before
-#   st.session_state["_alerts"] = {}
-# Nothing old is deleted; these names only extend the existing ones.
-# ====================================================================
-
-# ---------- 1. Dead Stock: STORE and CHEMICAL buttons ----------
-# A row of the old "dead_stock_store" sheet goes to CHEMICAL when its category
-# contains one of these words. Every other row goes to STORE.
-DS_CHEM_WORDS = ("CHEM",)
-
-
-def _ds_store_chem_drill():
-    """Builds the two extra buttons (STORE, CHEMICAL) from the 'dead_stock_store' sheet."""
-    df, err, _ = get_sheet("dead_stock_store")
-    if df is None:
-        msg = [("Data not available", str(err))]
-        return [("📦 STORE (data not available)", msg), ("🧪 CHEMICAL (data not available)", msg)]
-
-    base = df.iloc[:, :6]
-    if all(isinstance(c, int) for c in base.columns):
-        rows = base.values.tolist()
-    else:
-        rows = [list(base.columns)] + base.values.tolist()
-    items = [x for x in _ds_parse(rows) if x["last"] > 0]
-    last_lbl = _ds_date_label(rows[0][5])
-
-    def is_chem(x):
-        return any(w in x["cat"].upper() for w in DS_CHEM_WORDS)
-
-    def build(label, group):
-        totals = {}
-        for x in group:
-            unit = "Bdl" if x["bdl"] else x["uom"]
-            totals[unit] = totals.get(unit, 0) + x["last"]
-        total_txt = " | ".join(f"{v:,.0f} {u}" for u, v in sorted(totals.items(), key=lambda kv: -kv[1])) or "0"
-        body = []
-        for cat in sorted({x["cat"] for x in group}):
-            for x in (y for y in group if y["cat"] == cat):
-                qty = f"{x['bdl']:,.0f} Bdl · {x['last']:,.0f} Pcs" if x["bdl"] else f"{x['last']:,.0f} {x['uom']}"
-                body.append((f"{x['item']} ({cat})", qty))
-        body.append(("TOTAL", total_txt))
-        return (f"{label} — {len(group)} materials · {total_txt}", body)
-
-    store = [x for x in items if not is_chem(x)]
-    chem = [x for x in items if is_chem(x)]
-    store_lbl, store_rows = build("📦 STORE", store)
-    chem_lbl, chem_rows = build("🧪 CHEMICAL", chem)
-    return [(f"{store_lbl} · as on {last_lbl}", store_rows),
-            (f"{chem_lbl} · as on {last_lbl}", chem_rows)]
-
-
-# ---------- 2. Hook into compute_kpi ----------
-_compute_kpi_before_dsx = compute_kpi
-def compute_kpi(df, spec, day, *a, **k):
-    res = _compute_kpi_before_dsx(df, spec, day, *a, **k)
-    calc = spec.get("calc")
-
-    # Dead Stock: keep the existing buttons and add STORE and CHEMICAL after them
-    if calc == "dead_stock_fg" and res is not None:
-        res = dict(res)
-        res["drill"] = list(res.get("drill") or []) + _ds_store_chem_drill()
-        res["drill_heading"] = "Details"      # the old heading said "Grade wise and bundle wise"
-
-    # Dept-wise Report: remember the full department list for the WhatsApp message
-    if calc == "hrg_dept" and res and res.get("details"):
-        st.session_state.setdefault("_wa_details", {})["DEPT-WISE REPORT"] = res["details"]
-
-    return res
+# ===================================================================
 
 
 # ---------- 3. WhatsApp: department-wise list in its own section ----------
@@ -10987,6 +10918,100 @@ def render_whatsapp_summary():
                     f"https://web.whatsapp.com/send?phone={num}&text={urllib.parse.quote(text)}",
                     use_container_width=True,
                 )
+# ====================================================================
+# ADD-ON: Department-wise WhatsApp section + Dead Stock STORE / CHEMICAL buttons
+# Paste this block after the "WhatsApp summary v2" block and before
+#   st.session_state["_alerts"] = {}
+# Nothing old is deleted; these names only extend the existing ones.
+# ====================================================================
+
+# ---------- 1. Dead Stock: STORE and CHEMICAL buttons ----------
+# A row of the old "dead_stock_store" sheet goes to CHEMICAL when its category
+# contains one of these words. Every other row goes to STORE.
+DS_CHEM_WORDS = ("CHEM",)
+
+
+def _ds_store_chem_drill():
+    """Builds the two extra buttons (STORE, CHEMICAL) from the 'dead_stock_store' sheet."""
+    df, err, _ = get_sheet("dead_stock_store")
+    if df is None:
+        msg = [("Data not available", str(err))]
+        return [("📦 STORE (data not available)", msg), ("🧪 CHEMICAL (data not available)", msg)]
+
+    base = df.iloc[:, :6]
+    if all(isinstance(c, int) for c in base.columns):
+        rows = base.values.tolist()
+    else:
+        rows = [list(base.columns)] + base.values.tolist()
+    items = [x for x in _ds_parse(rows) if x["last"] > 0]
+    last_lbl = _ds_date_label(rows[0][5])
+
+    def is_chem(x):
+        return any(w in x["cat"].upper() for w in DS_CHEM_WORDS)
+
+    def build(label, group):
+        totals = {}
+        for x in group:
+            unit = "Bdl" if x["bdl"] else x["uom"]
+            totals[unit] = totals.get(unit, 0) + x["last"]
+        total_txt = " | ".join(f"{v:,.0f} {u}" for u, v in sorted(totals.items(), key=lambda kv: -kv[1])) or "0"
+        body = []
+        for cat in sorted({x["cat"] for x in group}):
+            for x in (y for y in group if y["cat"] == cat):
+                qty = f"{x['bdl']:,.0f} Bdl · {x['last']:,.0f} Pcs" if x["bdl"] else f"{x['last']:,.0f} {x['uom']}"
+                body.append((f"{x['item']} ({cat})", qty))
+        body.append(("TOTAL", total_txt))
+        return (f"{label} — {len(group)} materials · {total_txt}", body)
+
+    store = [x for x in items if not is_chem(x)]
+    chem = [x for x in items if is_chem(x)]
+    store_lbl, store_rows = build("📦 STORE", store)
+    chem_lbl, chem_rows = build("🧪 CHEMICAL", chem)
+    return [(f"{store_lbl} · as on {last_lbl}", store_rows),
+            (f"{chem_lbl} · as on {last_lbl}", chem_rows)]
+
+
+# ---------- 2. Hook into compute_kpi ----------
+_compute_kpi_before_dsx = compute_kpi
+def compute_kpi(df, spec, day, *a, **k):
+    res = _compute_kpi_before_dsx(df, spec, day, *a, **k)
+    calc = spec.get("calc")
+
+    # Dead Stock: keep the existing buttons and add STORE and CHEMICAL after them
+    if calc == "dead_stock_fg" and res is not None:
+        res = dict(res)
+        res["drill"] = list(res.get("drill") or []) + _ds_store_chem_drill()
+        res["drill_heading"] = "Details"      # the old heading said "Grade wise and bundle wise"
+
+    # Dept-wise Report: remember the full department list for the WhatsApp message
+    if calc == "hrg_dept" and res and res.get("details"):
+        st.session_state.setdefault("_wa_details", {})["DEPT-WISE REPORT"] = res["details"]
+
+    return res
+
+
+# ---------- 3. WhatsApp: department-wise list in its own section ----------
+# Rebuild WA_CARDS so Dept-wise Report moves out of the HR block into its own block
+# (its own block keeps every WhatsApp part short enough).
+_new_cards = {}
+for _head, _titles in WA_CARDS.items():
+    if _head == "👥 HR":
+        _new_cards[_head] = [t for t in _titles if t != "Dept-wise Report"]
+        _new_cards["🏭 HR - DEPARTMENT WISE (Present | Required | OT)"] = ["Dept-wise Report"]
+    else:
+        _new_cards[_head] = _titles
+WA_CARDS = _new_cards
+
+_wa2_card_lines_base = _wa2_card_lines
+def _wa2_card_lines(title, c):
+    lines = _wa2_card_lines_base(title, c)
+    details = st.session_state.get("_wa_details", {}).get(title.upper())
+    if c and c["ok"] and details:
+        for heading, rows in details:
+            lines.append(f"   {_wa_text(heading)}")
+            for label, value in rows:
+                lines.append(f"   - {_wa_text(label)}: {_wa_text(value)}")
+    return lines
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
 _chat_slot = st.container()
