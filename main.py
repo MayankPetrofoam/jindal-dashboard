@@ -11239,6 +11239,8 @@ WA_HIDE_LINES = {
 
 WA_CARDS = {heading: [t for t in titles if t not in WA_HIDE_LINES]
             for heading, titles in WA_CARDS.items()}
+# ===== ADD-ON: keep only two HR lines in the WhatsApp message =====
+WA_CARDS["👥 HR"] = ["Manpower Present & Monthly Avg", "Overtime & Monthly Avg"]
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
 _chat_slot = st.container()
