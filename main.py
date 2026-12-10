@@ -11226,6 +11226,19 @@ def _prod_month_view(res, day):
         out["metrics"] = [(m[0], m[1], "yield") if "yield" in str(m[1]).lower() else m
                           for m in out["metrics"]]
     return out
+# ===== ADD-ON: remove lines that are not needed in the WhatsApp message =====
+# The dashboard cards stay as they are. Only the message changes.
+WA_HIDE_LINES = {
+    "Other Chemicals",
+    "PPC Wise",
+    "PO 0-15 Days Old", "PO 15-30 Days Old", "PO 30-60 Days Old", "PO 60+ Days Old",
+    "Consumables", "Packaging Material", "Others",
+    "Receivable / Payable Days",
+    "Staff / Helper / Supervisor %", "Dept-wise Report", "Opening Pending",
+}
+
+WA_CARDS = {heading: [t for t in titles if t not in WA_HIDE_LINES]
+            for heading, titles in WA_CARDS.items()}
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
 _chat_slot = st.container()
