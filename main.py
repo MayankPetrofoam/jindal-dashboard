@@ -9509,7 +9509,7 @@ def dashboard_body():
                 continue
             st.error(f"Could not refresh '{name}': {msg}. Showing last good data if any.")
 
-    if st.checkbox("🛠 Show Diagnostics & Sheet Explorer (slow, sirf check karne ke liye)", value=False, key="show_diag"):
+    if st.checkbox("🛠 Show Diagnostics & Sheet Explorer (slow, for checking only)", value=False, key="show_diag"):
         render_diagnostics()
         render_explorer()
 
@@ -11216,6 +11216,16 @@ def yield_card(day):
         ],
         "details": details,
     }
+# ===== ADD-ON: keep every yield box green in the month view =====
+_prod_month_view_before_green = _prod_month_view
+
+
+def _prod_month_view(res, day):
+    out = _prod_month_view_before_green(res, day)
+    if out.get("metrics"):
+        out["metrics"] = [(m[0], m[1], "yield") if "yield" in str(m[1]).lower() else m
+                          for m in out["metrics"]]
+    return out
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
 _chat_slot = st.container()
