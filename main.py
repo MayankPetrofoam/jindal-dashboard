@@ -11241,6 +11241,34 @@ WA_CARDS = {heading: [t for t in titles if t not in WA_HIDE_LINES]
             for heading, titles in WA_CARDS.items()}
 # ===== ADD-ON: keep only two HR lines in the WhatsApp message =====
 WA_CARDS["👥 HR"] = ["Manpower Present & Monthly Avg", "Overtime & Monthly Avg"]
+# ===== ADD-ON: name-wise PPC pending orders in the WhatsApp message =====
+_ppc_wise_card_before_wa = _ppc_wise_card
+
+
+def _ppc_wise_card(df, day):
+    res = _ppc_wise_card_before_wa(df, day)
+    counts = []
+    for label, _rows in res.get("drill", []):      # label: "👤 Name — 27 pending"
+        name, _, pending = label.replace("👤", "").partition("—")
+        counts.append(f"{name.strip()}: {pending.replace('pending', '').strip()}")
+    st.session_state["_wa_ppc"] = counts
+    return res
+
+
+_wa3_line_before_ppc = _wa3_line
+
+
+def _wa3_line(title, c):
+    counts = st.session_state.get("_wa_ppc")
+    if title == "PPC Wise" and c and c["ok"] and counts:
+        date = f" ({c['date']})" if c["date"] else ""
+        return f"• PPC Wise Pending{date}: " + " | ".join(counts)
+    return _wa3_line_before_ppc(title, c)
+
+
+for _heading, _titles in WA_CARDS.items():
+    if _heading.endswith("ORDER MANAGEMENT") and "PPC Wise" not in _titles:
+        _titles.append("PPC Wise")
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
 _chat_slot = st.container()
