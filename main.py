@@ -11234,7 +11234,7 @@ WA_HIDE_LINES = {
     "PO 0-15 Days Old", "PO 15-30 Days Old", "PO 30-60 Days Old", "PO 60+ Days Old",
     "Consumables", "Packaging Material", "Others",
     "Receivable / Payable Days",
-    "Staff / Helper / Supervisor %", "Dept-wise Report", "Opening Pending",
+    "Staff / Helper / Supervisor %", "Dept-wise Report", "Opening Pending" "Induction",
 }
 
 WA_CARDS = {heading: [t for t in titles if t not in WA_HIDE_LINES]
