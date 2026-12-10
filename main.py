@@ -11104,6 +11104,118 @@ def render_whatsapp_summary():
                 f"https://web.whatsapp.com/send?phone={num}&text={urllib.parse.quote(msg)}",
                 use_container_width=True,
             )
+# ====================================================================
+# ADD-ON: New production summary tab + Total Production for selected sheds only
+# ====================================================================
+
+# 1) Every card that reads the production summary now uses the third tab
+SHEETS["prod_summary"]["sheet_name"] = "prod.summary 26-27"
+
+_fetch_yield_before_tab = _fetch_yield_cached
+
+
+@st.cache_data(ttl=900, show_spinner="Loading production summary (large file)...")
+def _fetch_yield_cached(url, sheet_name):
+    """Stop with a clear error if the tab is missing, instead of silently reading another tab."""
+    book = pd.ExcelFile(io.BytesIO(_http_get(_direct_url(url))), engine="openpyxl")
+    tab = next((t for t in book.sheet_names
+                if t.strip().lower() == sheet_name.strip().lower()), None)
+    if tab is None:
+        raise DataError(f"Tab '{sheet_name}' not found. Tabs in this file: {book.sheet_names}")
+    return _fetch_yield_before_tab(url, tab)
+
+
+# 2) The Total Production card no longer depends on the old "All shed production" file
+KPI_SOURCES[("production", "Total Production & Yield")] = {
+    "sheet": "prod_summary", "calc": "prod_log", "type": "total"}
+
+# 3) Only these sheds are counted in Total Production & Yield
+TOTAL_SHEDS = ("B", "C", "D", "E", "F", "M", "P")
+YIELD_ONLY_SELECTED_SHEDS = False   # False: yield % as before (all sheds). True: yield % of these sheds only.
+
+
+def _total_shed_rows(y_df):
+    """Shed letter comes from the bundle number, for example 26-C00001 is C shed."""
+    shed = (y_df["BUNDLES"].astype(str).str.strip().str.upper()
+            .str.extract(r"^\d{2}-([A-Z])", expand=False))
+    out = y_df.assign(shed=shed)
+    return out[out["shed"].isin(TOTAL_SHEDS)]
+
+
+def _shed_breakup(frame):
+    """One line per shed (weight, bundles, 1st grade yield) and a total line."""
+    def line(part):
+        t = _grade_table(part)
+        pct = f"{t['pct'][1]:.2f}%" if t["total"] else "-"
+        return f"{t['total'] / 1000:,.2f} Tons | {t['bdl_total']:,} Bdls | 1st Grade {pct}"
+
+    rows = [(f"{s} Shed", line(frame[frame["shed"] == s])) for s in TOTAL_SHEDS]
+    return rows + [("TOTAL", line(frame))]
+
+
+def yield_card(day):
+    """Total Production & Yield for sheds B, C, D, E, F, M and P only."""
+    y_df, err, _ = get_sheet("prod_summary")
+    if y_df is None:
+        return {"value": "0.00 %", "desc": f"Data error: {err}", "color": RED}
+    all_df = y_df                       # used for yield %
+    y_df = _total_shed_rows(y_df)       # used for weight and bundles
+    if YIELD_ONLY_SELECTED_SHEDS:
+        all_df = y_df
+
+    ym = day.year * 100 + day.month
+    month = y_df[y_df["ym"] == ym]
+    if month.empty or month["kg"].sum() == 0:
+        return {"value": "0.00 %", "desc": f"No data for {day:%b-%Y}", "color": GREY}
+
+    year = y_df[(y_df["ym"] <= ym) & (y_df["_date"] >= YIELD_START)]
+    dfr = y_df[y_df["_date"] == day]
+    mt, yt = _grade_table(month), _grade_table(year)
+    dt = _grade_table(dfr) if (not dfr.empty and dfr["kg"].sum() > 0) else None
+
+    # Yield % (1st / 2nd / 3rd grade)
+    mt["pct"] = _grade_table(all_df[all_df["ym"] == ym])["pct"]
+    yt["pct"] = _grade_table(all_df[(all_df["ym"] <= ym) & (all_df["_date"] >= YIELD_START)])["pct"]
+    if dt:
+        dt["pct"] = _grade_table(all_df[all_df["_date"] == day])["pct"]
+
+    def grade_rows(t):
+        return [("1st Grade", f"{t['pct'][1]:.2f}%"), ("2nd Grade", f"{t['pct'][2]:.2f}%"),
+                ("3rd Grade", f"{t['pct'][3]:.2f}%"), ("Production", f"{t['total'] / 1000:,.1f} Tons"),
+                ("Bundles", f"{t['bdl_total']:,}  (1st {t['bdl'][1]:,} · 2nd {t['bdl'][2]:,} · 3rd {t['bdl'][3]:,})")]
+
+    # every month from April onwards, newest first
+    all_months = []
+    for key, part in sorted(y_df[y_df["_date"] >= YIELD_START].groupby("ym"),
+                            key=lambda kv: kv[0], reverse=True):
+        t = _grade_table(part)
+        t["pct"] = _grade_table(all_df[all_df["ym"] == key])["pct"]
+        label = datetime.date(int(key) // 100, int(key) % 100, 1).strftime("%b-%y")
+        all_months.append((label, f"{t['total'] / 1000:,.1f} Tons | {t['bdl_total']:,} Bdls | "
+                                  f"1st Grade {t['pct'][1]:.2f}%"))
+
+    details = []
+    if dt:
+        details += [(f"📅 {day:%d-%m-%y}", grade_rows(dt)),
+                    (f"🏭 {day:%d-%m-%y} · Shed wise", _shed_breakup(dfr))]
+    details += [(f"🗓 Month {day:%b-%y}", grade_rows(mt)),
+                (f"🏭 Month {day:%b-%y} · Shed wise", _shed_breakup(month)),
+                ("📊 All Months", all_months),
+                (f"📆 Year total (Apr to {day:%b-%y})", grade_rows(yt)),
+                (f"🏭 Year total · Shed wise", _shed_breakup(year))]
+
+    return {
+        "value": f"{mt['pct'][1]:,.2f} %",
+        "desc": "Weight and bundles: Sheds B, C, D, E, F, M, P",
+        "color": BLUE,
+        "metrics": [
+            (f"{dt['pct'][1]:.2f}%" if dt else "—", f"Yield {day:%d-%m}", "yield"),
+            (f"{mt['pct'][1]:.2f}%", f"Yield {day:%b-%y}", "yield"),
+            (f"{mt['total'] / 1000:,.1f}", f"Tons {day:%b-%y}"),
+            (f"{mt['bdl_total']:,}", f"Bundles {day:%b-%y}"),
+        ],
+        "details": details,
+    }
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
 _chat_slot = st.container()
