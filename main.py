@@ -11109,7 +11109,7 @@ def render_whatsapp_summary():
 # ====================================================================
 
 # 1) Every card that reads the production summary now uses the third tab
-SHEETS["prod_summary"]["sheet_name"] = "prod.summary 26-27"
+SHEETS["prod_summary"]["sheet_name"] = "Prod. Summary 26-27"
 
 _fetch_yield_before_tab = _fetch_yield_cached
 
