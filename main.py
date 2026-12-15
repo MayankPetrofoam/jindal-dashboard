@@ -10591,6 +10591,48 @@ class _FastPandas:
 
 
 pd = _pd2 = _FastPandas()
+# ====================================================================
+# ADD-ON (additive): FAST EXCEL READING  (production file 3-4 min -> seconds)
+# Paste this block RIGHT AFTER the line:   pd = _pd2 = _FastPandas()
+# No old line is deleted.  Also add  python-calamine  to requirements.txt
+# ====================================================================
+try:
+    import python_calamine  # noqa: F401
+    _CALAMINE_OK = True
+except ImportError:
+    _CALAMINE_OK = False
+
+if _CALAMINE_OK:
+    _excel_file_openpyxl = _pd_real.ExcelFile
+    _read_excel_openpyxl = _FastPandas.read_excel
+
+    def _fast_excel_file(self, src, *a, **k):
+        if k.get("engine") in (None, "openpyxl"):
+            try:
+                k2 = dict(k, engine="calamine")
+                if hasattr(src, "seek"):
+                    src.seek(0)
+                return _excel_file_openpyxl(src, *a, **k2)
+            except Exception:                       # any problem: use the old slow way
+                if hasattr(src, "seek"):
+                    src.seek(0)
+        return _excel_file_openpyxl(src, *a, **k)
+
+    def _fast_read_excel(self, src, *a, **k):
+        if k.get("engine") in (None, "openpyxl"):
+            try:
+                if hasattr(src, "seek"):
+                    src.seek(0)
+                return _read_excel_openpyxl(self, src, *a, **dict(k, engine="calamine"))
+            except Exception:
+                if hasattr(src, "seek"):
+                    src.seek(0)
+        return _read_excel_openpyxl(self, src, *a, **k)
+
+    _FastPandas.ExcelFile = _fast_excel_file
+    _FastPandas.read_excel = _fast_read_excel
+else:
+    st.caption("Tip: add python-calamine to requirements.txt to make Excel loading 5-6x faster.")
 
 if _STORE["data"]:
     _oldest = min(t for _, t in list(_STORE["data"].values()))
