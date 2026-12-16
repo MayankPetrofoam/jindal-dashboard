@@ -11317,6 +11317,208 @@ for _heading, _titles in WA_CARDS.items():
 # ====================================================================
 
 # (minimum tons, maximum tons) per day
+# ====================================================================
+# ADD-ON: Dashboard Assistant that can read any date / month (English only)
+# Paste this block just above:   st.session_state["_alerts"] = {}
+# (below all older add-ons). Nothing old needs to be deleted.
+# ====================================================================
+import json as _json
+
+_BOT_MAX_CHARS = 7000       # size of one data answer sent to the AI
+_BOT_MAX_STEPS = 6          # data look-ups allowed for one question
+
+
+def _bot_cards():
+    """Cards this link is allowed to see: {title: department key}."""
+    return {title: d["key"] for d in DEPARTMENTS for title, _desc in d["kpis"]
+            if (d["key"], title) in KPI_SOURCES}
+
+
+def _bot_clean(x):
+    """Removes HTML from card results."""
+    if isinstance(x, dict):
+        return {str(k): _bot_clean(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_bot_clean(v) for v in x]
+    return _wa_text(x)
+
+
+def _bot_get_card(card, date):
+    """One dashboard card for any date, calculated by the dashboard's own formulas."""
+    cards = _bot_cards()
+    title = next((t for t in cards if t.lower() == str(card).strip().lower()), None)
+    if title is None:
+        return {"error": "Unknown card", "available_cards": list(cards)}
+    day = datetime.date.fromisoformat(str(date)[:10])
+    spec = KPI_SOURCES[(cards[title], title)]
+    df, err, _ = get_sheet(spec["sheet"])
+    if df is None:
+        return {"error": f"Data not available: {err}"}
+    used = day
+    if hasattr(df, "columns") and "_date" in df.columns:
+        in_month = [d for d in df["_date"].dropna().unique()
+                    if d <= day and (d.year, d.month) == (day.year, day.month)]
+        if in_month:
+            used = max(in_month)
+    res = compute_kpi(df, spec, used)
+    if not res:
+        return {"error": f"No data for {used:%d-%m-%Y}"}
+    keep = ("value", "desc", "metrics", "sections", "details", "drill")
+    return {"card": title, "date_used": f"{used:%d-%m-%Y}",
+            **{k: _bot_clean(res[k]) for k in keep if res.get(k)}}
+
+
+def _bot_shed_production(shed, start_date, end_date):
+    """Exact production of one shed between two dates."""
+    if "production" not in {d["key"] for d in DEPARTMENTS}:
+        return {"error": "Production data is not available on this link"}
+    s = str(shed).upper().replace("SHED", "").strip()
+    a = datetime.date.fromisoformat(str(start_date)[:10])
+    b = datetime.date.fromisoformat(str(end_date)[:10])
+    sheet = "bdls_de" if s in ("D", "E") else "rolls_bc" if s in ("B", "C") else "prod_summary"
+    df, err, _ = get_sheet(sheet)
+    if df is None:
+        return {"error": f"Data not available: {err}"}
+    if sheet == "prod_summary":
+        df = shed_rows(df, s)
+    else:
+        df = df[df["shed"] == f"{s} Shed"]
+    df = df[(df["_date"] >= a) & (df["_date"] <= b)]
+    if df.empty:
+        return {"error": f"No data for {s} Shed in this period"}
+    out = {"shed": s, "from": f"{a:%d-%m-%Y}", "to": f"{b:%d-%m-%Y}",
+           "first_date_with_data": f"{df['_date'].min():%d-%m-%Y}",
+           "last_date_with_data": f"{df['_date'].max():%d-%m-%Y}"}
+    if sheet == "prod_summary":
+        t = _grade_table(df)
+        out.update(tons=round(t["total"] / 1000, 2), bundles=t["bdl_total"],
+                   first_grade_pct=round(t["pct"][1], 2))
+    else:
+        tot = df.groupby("type")["val"].sum()
+        out["tons"] = round(float(tot.get("PRODUCTION", 0)) / 1000, 2)
+        for key in ("BUNDLES", "ROLLS", "METERS"):
+            if key in tot.index:
+                out[key.lower()] = round(float(tot[key]))
+    return out
+
+
+_BOT_TOOLS = {"get_card": _bot_get_card, "get_shed_production": _bot_shed_production}
+
+
+def _bot_declarations():
+    text = {"type": "STRING"}
+    return [
+        {"name": "get_card",
+         "description": "Data of one dashboard card for a date. For a whole month pass the "
+                        "last day of that month. Cards: " + ", ".join(_bot_cards()),
+         "parameters": {"type": "OBJECT", "properties": {"card": text, "date": text},
+                        "required": ["card", "date"]}},
+        {"name": "get_shed_production",
+         "description": "Total tons, bundles, rolls or meters of ONE shed (A, B, C, D, E, F, H, "
+                        "J, K, M, O, P) between two dates (YYYY-MM-DD).",
+         "parameters": {"type": "OBJECT",
+                        "properties": {"shed": text, "start_date": text, "end_date": text},
+                        "required": ["shed", "start_date", "end_date"]}},
+    ]
+
+
+def _bot_post(key, models, payload):
+    """Calls Gemini. Returns (reply content, model) or raises RuntimeError."""
+    import time as _time
+    last = ""
+    for mdl in models:
+        for attempt in range(3):
+            try:
+                req = urllib.request.Request(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent",
+                    data=_json.dumps(payload).encode("utf-8"),
+                    headers={"x-goog-api-key": key, "content-type": "application/json"})
+                with urllib.request.urlopen(req, timeout=60) as resp:
+                    data = _json.loads(resp.read().decode("utf-8"))
+                return data["candidates"][0]["content"], mdl
+            except urllib.error.HTTPError as exc:
+                last = f"HTTP {exc.code}"
+                if exc.code in (429, 500, 503):
+                    _time.sleep(2 * (attempt + 1))
+                    continue
+                break
+            except Exception as exc:
+                last = f"{type(exc).__name__}: {exc}"
+                break
+    raise RuntimeError(last)
+
+
+def _bot_answer(key, models, hist):
+    today = datetime.datetime.now(IST).date()
+    system = (
+        "You are the data assistant of Jindal Petrofoam's management dashboard. "
+        f"Today is {today:%Y-%m-%d} ({today:%A}). 'Last month' means the previous calendar month. "
+        "Always use the functions to fetch data before answering, including past dates and months. "
+        "For a shed question use get_shed_production. Never guess or invent a number. "
+        "If a function returns no data, say which period has no data. "
+        "State the period used. If the data ends before the period ends, say so. "
+        "Always reply in plain English only, even if the question is in Hindi or Hinglish. "
+        "Keep answers short.")
+    contents = [{"role": "user" if r == "user" else "model", "parts": [{"text": t}]}
+                for r, t in hist[-8:]]
+    while contents and contents[0]["role"] != "user":
+        contents.pop(0)
+    try:
+        for _ in range(_BOT_MAX_STEPS):
+            payload = {"system_instruction": {"parts": [{"text": system}]},
+                       "contents": contents,
+                       "tools": [{"functionDeclarations": _bot_declarations()}],
+                       "generationConfig": {"maxOutputTokens": 2000, "temperature": 0.1}}
+            reply, used_model = _bot_post(key, models, payload)
+            models = [used_model]       # one question stays on one model
+            parts = reply.get("parts", [])
+            calls = [p["functionCall"] for p in parts if "functionCall" in p]
+            if not calls:
+                text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+                return text.strip() or "I could not form an answer. Please ask again."
+            contents.append(reply)
+            results = []
+            for c in calls:
+                try:
+                    out = _BOT_TOOLS[c["name"]](**c.get("args", {}))
+                except Exception as exc:
+                    out = {"error": f"{type(exc).__name__}: {exc}"}
+                item = {"name": c["name"], "response": {
+                    "result": _json.dumps(out, default=str)[:_BOT_MAX_CHARS]}}
+                if "id" in c:
+                    item["id"] = c["id"]
+                results.append({"functionResponse": item})
+            contents.append({"role": "user", "parts": results})
+        return "This question needs too much data. Please ask for one card or one shed at a time."
+    except RuntimeError as exc:
+        return f"The assistant is busy right now ({exc}). Please try again in a minute."
+
+
+@st.fragment
+def render_chatbot():
+    with st.expander("🤖 Dashboard Assistant", expanded=False):
+        key = str(st.secrets.get("GEMINI_API_KEY", "")).strip().strip('"').strip("'")
+        if len(key) < 20:
+            st.info("Add GEMINI_API_KEY in app Secrets to enable the assistant.")
+            return
+        hist = st.session_state.setdefault("_chat", [])
+        if hist and st.button("Clear chat", key="_chat_clear"):
+            st.session_state["_chat"] = []
+            st.rerun(scope="fragment")
+        box = st.container(height=350)
+        for role, text in hist:
+            box.chat_message(role).write(text)
+        q = st.chat_input("Ask about any card, shed, date or month...", key="_chat_input")
+        if q:
+            hist.append(("user", q))
+            box.chat_message("user").write(q)
+            model = str(st.secrets.get("GEMINI_MODEL", "gemini-3.5-flash")).strip()
+            models = list(dict.fromkeys(
+                [model, "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"]))
+            with box, st.spinner("Reading the data..."):
+                ans = _bot_answer(key, models, hist)
+            hist.append(("assistant", ans))
+            box.chat_message("assistant").write(ans)
 
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
