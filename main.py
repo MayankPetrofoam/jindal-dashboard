@@ -11519,6 +11519,128 @@ def render_chatbot():
                 ans = _bot_answer(key, models, hist)
             hist.append(("assistant", ans))
             box.chat_message("assistant").write(ans)
+# ====================================================================
+# ADD-ON: detailed "View Full Details" for production cards
+# Mattress, Mattress Cutting, Pillow, Mould, Bonded, Rollpack
+# ====================================================================
+import html as _pdx_html
+
+# calc name -> shed letter in the bundle number
+_PDX_SHEDS = {"mattress_sum": "H", "mattress_cut_sum": "M", "pillow_sum": "K",
+              "mould_sum": "J", "bonded_sum": "A"}
+
+
+def _pdx_amount(frame):
+    a = pillow_agg(frame)
+    return f"{a['bdl']:,} Bdls | {a['sheets']:,.0f} Pcs | {a['kg']:,.1f} Kg"
+
+
+def _pdx_group(frame, col):
+    """Item wise or grade wise totals."""
+    if frame.empty:
+        return [("No entry", "-")]
+    names = frame[col].astype(str).str.strip().replace("", "Not mentioned")
+    rows = [(_pdx_html.escape(str(n).title()), _pdx_amount(g)) for n, g in frame.groupby(names)]
+    return rows + [("TOTAL", _pdx_amount(frame))]
+
+
+def _pdx_datewise(frame):
+    if frame.empty:
+        return [("No entry", "-")]
+    groups = sorted(frame.groupby("_date"), key=lambda x: x[0], reverse=True)
+    rows = [(f"{d:%d-%m-%y}", _pdx_amount(g)) for d, g in groups]
+    return rows + [("TOTAL", _pdx_amount(frame))]
+
+
+def _pdx_entries(frame):
+    """Every bundle of the selected date."""
+    if frame.empty:
+        return [("No entry", "-")]
+    return [(_pdx_html.escape(f"{r['BUNDLES']} · {str(r['item']).title()}"),
+             f"{r['sheet']:,.0f} Pcs | {r['kg']:,.1f} Kg")
+            for _, r in frame.iterrows()]
+
+
+def _pdx_production_sections(data, day):
+    m_start, m_end = _month_range(day)
+    d = data[data["_date"] == day]
+    m = data[(data["_date"] >= m_start) & (data["_date"] <= m_end)]
+
+    out = [(f"📅 {day:%d-%m-%y} · Item wise", _pdx_group(d, "item"))]
+    if d["gname"].ne("").any():
+        out.append((f"⚖ {day:%d-%m-%y} · Grade wise", _pdx_group(d, "gname")))
+    out.append((f"🗓 Month {day:%b-%y} · Item wise", _pdx_group(m, "item")))
+    if m["gname"].ne("").any():
+        out.append((f"⚖ Month {day:%b-%y} · Grade wise", _pdx_group(m, "gname")))
+    out.append((f"📊 Month {day:%b-%y} · Date wise", _pdx_datewise(m)))
+    out.append((f"📋 {day:%d-%m-%y} · Bundle entries", _pdx_entries(d)))
+    return out
+
+
+def _pdx_yield_sections(y_df, day):
+    """Grade wise weight and yield from a shed yield file."""
+    m_start, m_end = _month_range(day)
+
+    def grade_rows(r):
+        if not r:
+            return [("No yield data", "-")]
+        rows = [(str(k).title(), f"{v:,.1f} kg | {v / r['total'] * 100:.2f}%")
+                for k, v in r["by_item"].items() if v > 0]
+        return rows + [("TOTAL", f"{r['total']:,.1f} kg")]
+
+    month = y_df[(y_df["_date"] >= m_start) & (y_df["_date"] <= m_end)]
+    date_rows = []
+    for d in sorted(month["_date"].dropna().unique(), reverse=True):
+        r = d_yield(y_df, d, d)
+        if r:
+            date_rows.append((f"{d:%d-%m-%y}",
+                              f"Yield {r['pct']:.2f}% | {r['first']:,.0f} / {r['total']:,.0f} kg"))
+
+    return [
+        (f"⚖ Yield grade wise · {day:%d-%m-%y}", grade_rows(d_yield(y_df, day, day))),
+        (f"⚖ Yield grade wise · Month {day:%b-%y}", grade_rows(d_yield(y_df, m_start, m_end))),
+        (f"📈 Date wise yield · {day:%b-%y}", date_rows or [("No yield data", "-")]),
+    ]
+
+
+_compute_kpi_before_pdx = compute_kpi
+
+
+def compute_kpi(df, spec, day, *a, **k):
+    res = _compute_kpi_before_pdx(df, spec, day, *a, **k)
+    calc = spec.get("calc")
+    is_rollpack = calc == "prod_log" and spec.get("type") == "rollpack"
+    if not res or not (calc in _PDX_SHEDS or is_rollpack):
+        return res
+
+    y_df, _err, _ = get_sheet("prod_summary")
+    details = []
+
+    if y_df is not None:
+        if is_rollpack:
+            item = y_df["item"].astype(str)
+            data = y_df[item.str.startswith("FLO ") | item.str.contains("ROLLPACK|ROLL PACK")]
+        else:
+            data = shed_rows(y_df, _PDX_SHEDS[calc])
+
+        use_day = day
+        if calc == "bonded_sum" and data[data["_date"] == day].empty:
+            past = data[data["_date"] <= day]["_date"]
+            if not past.empty:
+                use_day = past.max()
+        details += _pdx_production_sections(data, use_day)
+
+    yield_sheet = "f_yield" if is_rollpack else "m_yield" if calc == "mattress_cut_sum" else None
+    if yield_sheet:
+        yf, _err, _ = get_sheet(yield_sheet)
+        if yf is not None:
+            details = _pdx_yield_sections(yf, day) + details
+
+    # keep the old overall total at the bottom
+    old_total = [x for x in res.get("details", []) if "Total (" in str(x[0])]
+    res = dict(res)
+    res["details"] = details + _fix_sheets_to_pcs(old_total)
+    return res
 
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
