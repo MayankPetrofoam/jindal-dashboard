@@ -11744,6 +11744,88 @@ def _card(slot, title, value, desc, color, date_text=None, error=False, extra=No
     if pick and not error and str(value) not in ("Loading…", "Not connected", "Data unavailable"):
         date_text = f"Month {datetime.date(pick[0], pick[1], 1):%b-%Y}"
     return _card_before_pcmv(slot, title, value, desc, color, date_text, error, extra, metrics, sections)
+# ====================================================================
+# ADD-ON: Rollpack & Yield card shows F-shed production from Prod. Summary
+# (works even when there is no yield data). Nothing old is deleted.
+# ====================================================================
+
+# 1) The card now reads Prod. Summary, so every F-shed date appears in the dropdown
+KPI_SOURCES[("production", "Rollpack & Yield")] = {
+    "sheet": "prod_summary", "calc": "prod_log", "type": "rollpack"}
+
+
+def _fshed_data():
+    y_df, _err, _t = get_sheet("prod_summary")
+    if y_df is None:
+        return None
+    return shed_rows(y_df, "F")
+
+
+# 2) The "Pcs" tile now comes from F-shed production (day, or month in month view)
+def _rollpack_pcs_day(day):
+    try:
+        data = _fshed_data()
+        if data is None:
+            return None
+        d = _pd2.Timestamp(day).date()
+        if st.session_state.get("prod_month_view"):
+            ms, me = _month_range(d)
+            part = data[(data["_date"] >= ms) & (data["_date"] <= me)]
+        else:
+            part = data[data["_date"] == d]
+        return float(part["sheet"].sum())
+    except Exception:
+        return None
+
+
+# 3) Card values and details
+_compute_kpi_before_rpx = compute_kpi
+
+
+def compute_kpi(df, spec, day, *a, **k):
+    res = _compute_kpi_before_rpx(df, spec, day, *a, **k)
+    if not (spec.get("calc") == "prod_log" and spec.get("type") == "rollpack"):
+        return res
+    data = _fshed_data()
+    if data is None:
+        return res
+
+    # real day of this card (the card's own month dropdown may move it)
+    pick = _pcmv_pick("Rollpack & Yield")
+    eff = _pcmv_day(pick, day) if pick else day
+    ms, me = _month_range(eff)
+    a_day = pillow_agg(data[data["_date"] == eff])
+    a_mon = pillow_agg(data[(data["_date"] >= ms) & (data["_date"] <= me)])
+
+    old = res or {}
+    yield_tile = next((m for m in (old.get("metrics") or [])
+                       if len(m) > 2 and m[2] == "yield"), ("—", "Yield", "yield"))
+    month_yield = "no data"
+    for _h, rows in (old.get("sections") or []):
+        for r in rows:
+            if str(r[0]).strip().lower() == "yield":
+                month_yield = r[1]
+
+    # yield sections (only if yield data exists) + production sections
+    details = []
+    yf, _e, _t = get_sheet("f_yield")
+    if yf is not None and not yf[(yf["_date"] >= ms) & (yf["_date"] <= me)].empty:
+        details += _pdx_yield_sections(yf, eff)
+    details += _pdx_production_sections(data, eff)
+
+    return {
+        "value": f"{a_day['bdl']:,} Bdls | {a_day['kg']:,.1f} Kg",
+        "desc": "Rollpack production (F shed)",
+        "color": BLUE,
+        "metrics": [yield_tile,
+                    (f"{a_day['bdl']:,}", "Bundles"),
+                    (f"{a_day['kg']:,.1f}", "Kg")],
+        "sections": [(f"🗓 Month {eff:%b-%y}", [
+            ("Yield", month_yield),
+            ("Bundles", f"{a_mon['bdl']:,}"),
+            ("Weight", f"{a_mon['kg'] / 1000:,.3f} Tons")])],
+        "details": details,
+    }
 
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
