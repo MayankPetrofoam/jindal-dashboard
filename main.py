@@ -11641,6 +11641,109 @@ def compute_kpi(df, spec, day, *a, **k):
     res = dict(res)
     res["details"] = details + _fix_sheets_to_pcs(old_total)
     return res
+# ====================================================================
+# ADD-ON: Own month dropdown on every PRODUCTION card
+# Only that card switches to month view. Nothing old is deleted.
+# ====================================================================
+import sys
+
+
+def _pcmv_key(title):
+    return re.sub(r"[^a-z0-9]+", "_", str(title).lower()).strip("_") + "_pcmv"
+
+
+def _pcmv_pick(title):
+    """Month chosen on this card's own dropdown, or None."""
+    if ("production", title) not in KPI_SOURCES:
+        return None
+    return st.session_state.get(_pcmv_key(title))
+
+
+def _pcmv_day(pick, day):
+    """A date inside the picked month (month end, but never in the future)."""
+    y, m = pick
+    if (day.year, day.month) == (y, m):
+        return day
+    month_end = _month_range(datetime.date(y, m, 1))[1]
+    return min(month_end, datetime.datetime.now(IST).date())
+
+
+def _pcmv_in_card():
+    """True only when compute_kpi is called from a dashboard card (not from the chatbot etc.)."""
+    f = sys._getframe(2)
+    while f:
+        if f.f_code.co_name == "render_kpi":
+            return True
+        f = f.f_back
+    return False
+
+
+# 1) The dropdown itself + month view for that card only
+_compute_kpi_before_pcmv = compute_kpi
+
+
+def compute_kpi(df, spec, day, *a, **k):
+    title = next((t for (d, t), v in KPI_SOURCES.items() if d == "production" and v is spec), None)
+    if title is None or not _pcmv_in_card():
+        return _compute_kpi_before_pcmv(df, spec, day, *a, **k)
+
+    pick = st.selectbox(
+        f"{title} card month view", [None] + _prod_month_options(),
+        key=_pcmv_key(title), label_visibility="collapsed",
+        format_func=lambda m: "This card: Day-wise view" if m is None
+        else "This card: " + datetime.date(m[0], m[1], 1).strftime("%b-%y"),
+    )
+    if pick is None:
+        return _compute_kpi_before_pcmv(df, spec, day, *a, **k)
+
+    day2 = _pcmv_day(pick, day)
+    res = _compute_kpi_before_pcmv(df, spec, day2, *a, **k)
+    if res is None:
+        res = _compute_kpi_before_pcmv(df, spec, day, *a, **k)
+        day2 = day
+    if res is None:
+        return res
+    res = _prod_month_view(res, day2)
+    res["_pcmv"] = True          # marks it, so the top dropdown does not change it a second time
+    return res
+
+
+# 2) Do not apply the top (all cards) month view twice on a card that is already in month view
+_prod_month_view_before_pcmv = _prod_month_view
+
+
+def _prod_month_view(res, day):
+    if isinstance(res, dict) and res.get("_pcmv"):
+        return res
+    return _prod_month_view_before_pcmv(res, day)
+
+
+# 3) Manpower average and target follow the card's own month
+_prod_add_tiles_before_pcmv = _prod_add_tiles
+
+
+def _prod_add_tiles(res, title, day=None):
+    pick = _pcmv_pick(title)
+    if pick is None or day is None:
+        return _prod_add_tiles_before_pcmv(res, title, day)
+    old = st.session_state.get("prod_month_view")
+    st.session_state["prod_month_view"] = pick       # temporary, for this one card only
+    try:
+        return _prod_add_tiles_before_pcmv(res, title, _pcmv_day(pick, day))
+    finally:
+        st.session_state["prod_month_view"] = old
+
+
+# 4) The date badge on the card shows "Month Nov-2026"
+_card_before_pcmv = _card
+
+
+def _card(slot, title, value, desc, color, date_text=None, error=False, extra=None,
+          metrics=None, sections=None):
+    pick = _pcmv_pick(title)
+    if pick and not error and str(value) not in ("Loading…", "Not connected", "Data unavailable"):
+        date_text = f"Month {datetime.date(pick[0], pick[1], 1):%b-%Y}"
+    return _card_before_pcmv(slot, title, value, desc, color, date_text, error, extra, metrics, sections)
 
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
