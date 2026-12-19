@@ -11826,6 +11826,27 @@ def compute_kpi(df, spec, day, *a, **k):
             ("Weight", f"{a_mon['kg'] / 1000:,.3f} Tons")])],
         "details": details,
     }
+# ====================================================================
+# ADD-ON: purchase_card role -> Finance ko sirf "Purchase Till Date" card
+# ====================================================================
+import copy as _copy
+
+_PURCHASE_CARD_ROLE = "purchase_card"
+_PURCHASE_CARD_TITLES = ["Purchase Till Date"]
+
+if _role == _PURCHASE_CARD_ROLE:
+    # purane filter ne DEPARTMENTS khaali kar diya hoga, isliye Purchase dept dobara banate hain
+    _purchase_dept = {
+        "key": "purchase",
+        "icon": "🛒",
+        "name": "PURCHASE",
+        "kpis": [("Purchase Till Date", "Value, month to date")],
+        "links": [
+            ("📊 Purchase Dashboard (Power BI)", PURCHASE_POWERBI),
+            ("📋 PO Tracker (Google Sheets)", PURCHASE_SHEET),
+        ],
+    }
+    DEPARTMENTS[:] = [_purchase_dept]
 
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
