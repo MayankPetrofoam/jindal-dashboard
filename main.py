@@ -5216,7 +5216,7 @@ SHEETS = {
 "received_new": {
     "type": "excel",
     "static": True,
-    "url": "https://raw.githubusercontent.com/MayankPetrofoam/jindal-dashboard/main/Recieved%20.xlsx",
+    "url": "https://raw.githubusercontent.com/MayankPetrofoam/jindal-dashboard/main/Recieved%20.xls",
     "sheet_name": "Recieved ",
     "date_col": "PARTY NAME",
 },
