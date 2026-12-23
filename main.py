@@ -3326,8 +3326,10 @@ def stock_balance_card(df, day, issued_col, label):
     sub = sub[sub["_b"].notna()]
     if sub.empty:
         return None
-        
-    
+    valid_bal_rows = sub[sub["_b"] > 0]
+    if not valid_bal_rows.empty:
+        last = valid_bal_rows.iloc[-1]
+    else:
         last = sub.iloc[-1]
         
     balance = float(last["_b"])
