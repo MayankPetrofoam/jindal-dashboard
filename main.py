@@ -11906,6 +11906,45 @@ def get_sheet(name):
         st.session_state.setdefault("_errors", {})["foamwin_prod"] = f"{type(exc).__name__}: {exc}"
         return _get_sheet_before_fwprod(name)
 
+# ====================================================================
+# ADD-ON (additive): FOAMWIN -> "Bdls & Yield" (D+E) and "Rolls & Yield" (B+C)
+# Uses the same FOAMWIN production file, so no new upload is needed.
+# Yield % still comes from the yield Excel files. If the FOAMWIN file cannot be read,
+# the old shed Excel files are shown. To switch it off: delete only this block.
+# ====================================================================
+_get_sheet_before_fwshed = get_sheet
+
+
+def get_sheet(name):
+    if name not in ("bdls_de", "rolls_bc"):
+        return _get_sheet_before_fwshed(name)
+    old, old_err, old_at = _get_sheet_before_fwshed(name)
+    try:
+        live, fetched = _fetch_yield_before_tab(_FOAMWIN_PROD_URL, "")
+        letter = live["BUNDLES"].astype(str).str.extract(r"^\d{2}-([A-Z])", expand=False)
+        parts = []
+        for shed in (("D", "E") if name == "bdls_de" else ("B", "C")):
+            s = live[letter == shed]
+            if s.empty:
+                continue
+            g = s.groupby("_date").agg(count=("kg", "size"), kg=("kg", "sum"), mtr=("mtr", "sum"))
+            values = [("BUNDLES", g["count"]), ("PRODUCTION", g["kg"])] if name == "bdls_de" else [
+                ("ROLLS", g["count"]), ("METERS", g["mtr"]), ("PRODUCTION", g["kg"])]
+            for typ, v in values:
+                parts.append(_pd_real.DataFrame(
+                    {"shed": f"{shed} Shed", "_date": g.index, "type": typ, "val": v.values}))
+        if not parts:
+            return old, old_err, old_at
+        new = _pd_real.concat(parts, ignore_index=True)
+        if old is not None:
+            done = set(zip(new["shed"], new["_date"], new["type"]))
+            keep = [k not in done for k in zip(old["shed"], old["_date"], old["type"])]
+            new = _pd_real.concat([old[keep], new], ignore_index=True)
+        return new, None, fetched
+    except Exception as exc:
+        st.session_state.setdefault("_errors", {})["foamwin_shed"] = f"{type(exc).__name__}: {exc}"
+        return old, old_err, old_at
+
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
 _chat_slot = st.container()
