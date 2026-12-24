@@ -11945,6 +11945,50 @@ def get_sheet(name):
         st.session_state.setdefault("_errors", {})["foamwin_shed"] = f"{type(exc).__name__}: {exc}"
         return old, old_err, old_at
 
+# ====================================================================
+# ADD-ON (additive): FOAMWIN YIELD for D+E and B+C
+# Dates already in the yield Excel stay exactly as they are.
+# Only later dates are calculated from the FOAMWIN production file.
+# To switch it off: delete only this block.
+# ====================================================================
+_get_sheet_before_fwyield = get_sheet
+
+# shed -> (1st grade item, A / 2nd grade items, 3rd grade item)
+_FW_YIELD_RULES = {
+    "D": ("PU FOAM SHEET", {"A GRADE": "A GRADE", "PU FOAM 2ND GRADE": "2ND GRADE"}, "PU FOAM 3RD GRADE"),
+    "B": ("PEELING ROLL", {"PEELING 2ND GRADE": "2ND GRADE"}, "PEELING 3RD GRADE"),
+}
+_FW_YIELD_RULES["E"] = _FW_YIELD_RULES["D"]
+_FW_YIELD_RULES["C"] = _FW_YIELD_RULES["B"]
+
+
+def get_sheet(name):
+    if name not in ("d_yield", "bc_yield"):
+        return _get_sheet_before_fwyield(name)
+    old, old_err, old_at = _get_sheet_before_fwyield(name)
+    try:
+        live, fetched = _fetch_yield_before_tab(_FOAMWIN_PROD_URL, "")
+        letter = live["BUNDLES"].astype(str).str.extract(r"^\d{2}-([A-Z])", expand=False)
+        parts = []
+        for shed in (("D", "E") if name == "d_yield" else ("B", "C")):
+            first, others, third = _FW_YIELD_RULES[shed]
+            s = live[(letter == shed) & live["item"].isin([first, third, *others])]
+            label = s["item"].map({first: "1ST GRADE", **others})
+            sub = s["gname"].str.replace(r"^PL ", "", regex=True).replace({"BOTTM": "BOTTOM"})
+            label = label.where(s["item"] != third, sub)
+            if old is not None:
+                new_day = ~s["_date"].isin(set(old.loc[old["shed"] == f"{shed} Shed", "_date"]))
+                s, label = s[new_day], label[new_day]
+            parts.append(_pd_real.DataFrame(
+                {"shed": f"{shed} Shed", "_date": s["_date"], "item": label, "kg": s["kg"]}))
+        new = _pd_real.concat(parts, ignore_index=True)
+        if old is not None:
+            new = _pd_real.concat([old, new], ignore_index=True)
+        return new, None, fetched
+    except Exception as exc:
+        st.session_state.setdefault("_errors", {})["foamwin_yield"] = f"{type(exc).__name__}: {exc}"
+        return old, old_err, old_at
+
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
 _chat_slot = st.container()
