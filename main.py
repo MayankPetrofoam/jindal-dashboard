@@ -11885,6 +11885,27 @@ def get_sheet(name):
 for _fw_key in (("sales", "Last Day Sale (Value & Bdls)"), ("sales", "T/O in This Month")):
     KPI_SOURCES[_fw_key] = dict(KPI_SOURCES[_fw_key], sheet="foamwin_daily_sales")
 
+# ====================================================================
+# ADD-ON (additive): FOAMWIN PRODUCTION (bundle data)
+# The "prod_summary" data comes from the FOAMWIN file. If that file cannot be read,
+# the old Excel is shown. No old line is changed. To switch it off: delete only this block.
+# ====================================================================
+_FOAMWIN_PROD_URL = "https://raw.githubusercontent.com/MayankPetrofoam/jindal-dashboard/data/foamwin_prod_summary.csv"
+_get_sheet_before_fwprod = get_sheet
+
+
+def get_sheet(name):
+    if name != "prod_summary":
+        return _get_sheet_before_fwprod(name)
+    try:
+        # the older loader reads CSV files; the newer one above it needs an Excel tab
+        df, fetched = _fetch_yield_before_tab(_FOAMWIN_PROD_URL, "")
+        st.session_state.setdefault("_errors", {}).pop("foamwin_prod", None)
+        return df, None, fetched
+    except Exception as exc:
+        st.session_state.setdefault("_errors", {})["foamwin_prod"] = f"{type(exc).__name__}: {exc}"
+        return _get_sheet_before_fwprod(name)
+
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
 _chat_slot = st.container()
