@@ -11847,6 +11847,44 @@ if _role == _PURCHASE_CARD_ROLE:
     }
     DEPARTMENTS[:] = [_purchase_dept]
 
+# ====================================================================
+# ADD-ON (additive): FOAMWIN LIVE SALES (Jindal Petro Foam)
+# Only 2 cards use it: "Last Day Sale" and "T/O in This Month".
+# Dates present in the FOAMWIN file come from FOAMWIN, older dates from the old Excel.
+# If the FOAMWIN file cannot be read, the old Excel is shown. No old line is changed.
+# To switch it off: delete only this block.
+# ====================================================================
+_FOAMWIN_URL = "https://raw.githubusercontent.com/MayankPetrofoam/jindal-dashboard/data/foamwin_daily_sales.csv"
+_get_sheet_before_foamwin = get_sheet
+
+
+def get_sheet(name):
+    if name != "foamwin_daily_sales":
+        return _get_sheet_before_foamwin(name)
+    old, old_err, old_at = _get_sheet_before_foamwin("daily_sales_report")
+    errors = st.session_state.setdefault("_errors", {})
+    try:
+        live = _pd_real.read_csv(io.BytesIO(_http_get(_FOAMWIN_URL)))
+        cols = [] if old is None else list(old.columns)
+        amt = next((c for c in cols if "TOTAL SALE" in str(c).upper()), "TOTAL SALE AMOUNT")
+        party = next((c for c in cols if "PARTIES COUNT" in str(c).upper()), "PARTIES COUNT")
+        new = _pd_real.DataFrame({
+            "_date": _pd_real.to_datetime(live["DATE"], format="%d/%m/%Y").dt.date,
+            amt: live["TOTAL SALE AMOUNT"],
+            party: live["PARTIES COUNT"],
+        })
+        if old is not None:
+            new = _pd_real.concat([old[~old["_date"].isin(set(new["_date"]))], new], ignore_index=True)
+        errors.pop(name, None)
+        return new, None, datetime.datetime.now(IST)
+    except Exception as exc:
+        errors[name] = f"{type(exc).__name__}: {exc}"
+        return old, old_err, old_at
+
+
+for _fw_key in (("sales", "Last Day Sale (Value & Bdls)"), ("sales", "T/O in This Month")):
+    KPI_SOURCES[_fw_key] = dict(KPI_SOURCES[_fw_key], sheet="foamwin_daily_sales")
+
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
 _chat_slot = st.container()
