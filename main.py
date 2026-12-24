@@ -11989,6 +11989,69 @@ def get_sheet(name):
         st.session_state.setdefault("_errors", {})["foamwin_yield"] = f"{type(exc).__name__}: {exc}"
         return old, old_err, old_at
 
+# ====================================================================
+# ADD-ON (additive): FOAMWIN -> TDI Balance, Poly Stock, Pop Polymer
+# From 01-12-2026 the data comes from FOAMWIN, older dates from the old Excel.
+# If the FOAMWIN file cannot be read, the old Excel is shown. To switch it off: delete only this block.
+# ====================================================================
+_FOAMWIN_CHEM_URL = "https://raw.githubusercontent.com/MayankPetrofoam/jindal-dashboard/data/foamwin_chem_stock.csv"
+_get_sheet_before_fwchem = get_sheet
+
+
+def get_sheet(name):
+    item = {"tdi_data": "TDI", "poly_data": "POLYOL", "pop_data": "POP"}.get(name) if isinstance(name, str) else None
+    if item is None:
+        return _get_sheet_before_fwchem(name)
+    old, old_err, old_at = _get_sheet_before_fwchem(name)
+    try:
+        live = _pd_real.read_csv(io.BytesIO(_http_get(_FOAMWIN_CHEM_URL)), encoding="utf-8-sig")
+        live = live[live["ITEM"] == item]
+        if live.empty:
+            return old, old_err, old_at
+        dates = _pd_real.to_datetime(live["DATE"], format="%Y-%m-%d").dt.date
+
+        def column(default, *names):
+            want = {re.sub(r"[^A-Z]", "", n.upper()) for n in names}
+            cols = [] if old is None else list(old.columns)
+            return next((c for c in cols if re.sub(r"[^A-Z]", "", str(c).upper()) in want), default)
+
+        new = _pd_real.DataFrame({
+            "_date": dates.values,
+            column("Vch Type", "Vech Type", "Vch Type", "Voucher Type"): live["TYPE"].values,
+            column("Recd Qty", "Recd Qty"): live["RECD"].values,
+            column("Issued Qty", "Issued Qty", "Issues Qty"): live["ISSUED"].values,
+            column("Balance Qty", "Balance Qty"): live["BALANCE"].values,
+            "_fw": True,
+        })
+        if old is not None:
+            new = _pd_real.concat([old[old["_date"] < dates.min()], new], ignore_index=True)
+        return new, None, datetime.datetime.now(IST)
+    except Exception as exc:
+        st.session_state.setdefault("_errors", {})["foamwin_chem"] = f"{type(exc).__name__}: {exc}"
+        return old, old_err, old_at
+
+
+# A real zero balance must show as 0 (the card above keeps the last balance greater than 0).
+_stock_balance_before_fw = stock_balance_card
+
+
+def stock_balance_card(df, day, issued_col, label):
+    result = _stock_balance_before_fw(df, day, issued_col, label)
+    if result is None or "_fw" not in df.columns:
+        return result
+    sub = df[df["_date"] <= day]
+    bal_col = next((c for c in df.columns if re.sub(r"[^A-Z]", "", str(c).upper()) == "BALANCEQTY"), None)
+    if sub.empty or bal_col is None or sub.iloc[-1]["_fw"] != True:
+        return result
+    last = sub.iloc[-1]
+    balance = float(last[bal_col])
+    result["value"] = f"{balance:,.2f} Kg"
+    result["desc"] = (f"Balance as on {day:%d-%b-%Y}" if last["_date"] == day
+                      else f"Balance as of last entry {last['_date']:%d-%b-%Y}")
+    result["color"] = RED if balance < 0 else BLUE
+    result["sections"] = [s for s in result["sections"] if "does not match" not in s[0]]
+    return result
+
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
 _chat_slot = st.container()
