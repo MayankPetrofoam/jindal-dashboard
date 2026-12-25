@@ -12052,6 +12052,32 @@ def stock_balance_card(df, day, issued_col, label):
     result["sections"] = [s for s in result["sections"] if "does not match" not in s[0]]
     return result
 
+# ====================================================================
+# ADD-ON (additive): FOAMWIN -> Total DRS & CRS (also used by the cards that read the DRS & CRS file)
+# If the FOAMWIN file cannot be read, the old Excel is shown. To switch it off: delete only this block.
+# ====================================================================
+_FOAMWIN_DRS_URL = "https://raw.githubusercontent.com/MayankPetrofoam/jindal-dashboard/data/foamwin_drs_crs.csv"
+_get_sheet_before_fwdrs = get_sheet
+
+
+def get_sheet(name):
+    if name != "finance_drs_crs_new":
+        return _get_sheet_before_fwdrs(name)
+    try:
+        live = _pd_real.read_csv(io.BytesIO(_http_get(_FOAMWIN_DRS_URL)), encoding="utf-8-sig")
+        rows = []
+        for group, parties, balance in zip(live["GROUP"], live["PARTIES"], live["CLOSING BALANCE"]):
+            # one row per party (keeps the party count), the group total sits in the first row
+            rows += [("", group, float(balance) if i == 0 else 0.0) for i in range(int(parties))]
+        if not rows:
+            return _get_sheet_before_fwdrs(name)
+        new = _pd_real.DataFrame(rows, columns=["Party Name", "Group", "Closing Balance"])
+        new["_date"] = datetime.datetime.now(IST).date()
+        return new, None, datetime.datetime.now(IST)
+    except Exception as exc:
+        st.session_state.setdefault("_errors", {})["foamwin_drs"] = f"{type(exc).__name__}: {exc}"
+        return _get_sheet_before_fwdrs(name)
+
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
 _chat_slot = st.container()
