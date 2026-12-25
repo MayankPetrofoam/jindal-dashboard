@@ -12078,6 +12078,38 @@ def get_sheet(name):
         st.session_state.setdefault("_errors", {})["foamwin_drs"] = f"{type(exc).__name__}: {exc}"
         return _get_sheet_before_fwdrs(name)
 
+# ====================================================================
+# ADD-ON (additive): FOAMWIN -> Purchase Till Date and Goods Below MS
+# Purchase: from 01-12-2026 from FOAMWIN, older dates from the old Excel.
+# If a FOAMWIN file cannot be read, the old Excel is shown. To switch it off: delete only this block.
+# ====================================================================
+_FOAMWIN_DATA_URL = "https://raw.githubusercontent.com/MayankPetrofoam/jindal-dashboard/data/"
+_get_sheet_before_fwextra = get_sheet
+
+
+def get_sheet(name):
+    if name not in ("purchase_excel", "min_stock"):
+        return _get_sheet_before_fwextra(name)
+    old, old_err, old_at = _get_sheet_before_fwextra(name)
+    try:
+        file = "foamwin_purchase.csv" if name == "purchase_excel" else "foamwin_min_stock.csv"
+        live = _pd_real.read_csv(io.BytesIO(_http_get(_FOAMWIN_DATA_URL + file)), encoding="utf-8-sig")
+        if live.empty:
+            return old, old_err, old_at
+        now = datetime.datetime.now(IST)
+        if name == "min_stock":
+            live["_date"] = now.date()
+            return live, None, now
+        dates = _pd_real.to_datetime(live["DATE"], format="%d/%m/%Y").dt.date
+        new = _pd_real.DataFrame({"Date": live["DATE"].values, "Bill Amount": live["BILL AMOUNT"].values,
+                                  "_date": dates.values})
+        if old is not None:
+            new = _pd_real.concat([old[old["_date"] < dates.min()], new], ignore_index=True)
+        return new, None, now
+    except Exception as exc:
+        st.session_state.setdefault("_errors", {})["foamwin_extra"] = f"{type(exc).__name__}: {exc}"
+        return old, old_err, old_at
+
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
 _chat_slot = st.container()
