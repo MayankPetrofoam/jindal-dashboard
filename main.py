@@ -12109,12 +12109,115 @@ def get_sheet(name):
     except Exception as exc:
         st.session_state.setdefault("_errors", {})["foamwin_extra"] = f"{type(exc).__name__}: {exc}"
         return old, old_err, old_at
+# ====================================================================
+# ADD-ON (additive): MONTH-END PRODUCTION FORECAST (shed wise)
+# Data: the same FOAMWIN production data the dashboard already uses.
+# Paste this block just above:   st.session_state["_alerts"] = {}
+# To switch it off: delete this block and the render_forecast() line.
+# ====================================================================
+
+# Daily target per shed in tons (lower end of each range). Edit when targets change.
+FC_DAILY_TARGET = {"B": 3, "C": 3, "D": 10, "E": 12, "M": 4}
+FC_SHEDS = ["A", "B", "C", "D", "E", "F", "H", "J", "K", "M", "O", "P"]
+FC_SUNDAY_OFF = True      # set False if the factory runs on Sundays
+FC_LOOKBACK = 28          # days used to find the current production speed
+
+
+def _fc_working_days(start, end):
+    """Number of working days from start to end (both included)."""
+    days = (start + datetime.timedelta(days=i) for i in range((end - start).days + 1))
+    return sum(1 for d in days if not (FC_SUNDAY_OFF and d.weekday() == 6))
+
+
+def _fc_predict(daily, as_of):
+    """daily = {date: tons}. Returns (tons till as_of, predicted month-end tons)."""
+    m_start, m_end = _month_range(as_of)
+    done = sum(v for d, v in daily.items() if m_start <= d <= as_of)
+    since = as_of - datetime.timedelta(days=FC_LOOKBACK - 1)
+    per_day = sum(v for d, v in daily.items() if since <= d <= as_of) / FC_LOOKBACK
+    return done, done + per_day * (m_end - as_of).days
+
+
+def _fc_usual_error(daily, as_of):
+    """Tests the same formula on past months (made on the 10th and 20th)."""
+    if not daily:
+        return None
+    first = min(daily)
+    errors = []
+    m_end = as_of.replace(day=1) - datetime.timedelta(days=1)
+    while m_end >= first:
+        m_start = m_end.replace(day=1)
+        actual = sum(v for d, v in daily.items() if m_start <= d <= m_end)
+        for day_no in (10, 20):
+            cut = m_start.replace(day=day_no)
+            if actual > 0 and cut - datetime.timedelta(days=FC_LOOKBACK - 1) >= first:
+                errors.append(abs(_fc_predict(daily, cut)[1] - actual) / actual * 100)
+        m_end = m_start - datetime.timedelta(days=1)
+    return sum(errors) / len(errors) if errors else None
+
+
+@st.fragment
+def render_forecast():
+    if "production" not in {d["key"] for d in DEPARTMENTS}:
+        return                      # hidden on links of other departments
+    with st.expander("📈 Month-End Production Forecast", expanded=False):
+        df, err, _ = get_sheet("prod_summary")
+        if df is None:
+            st.warning(f"Production data is not available: {err}")
+            return
+        df = df[df["_date"].notna()]
+        today = datetime.datetime.now(IST).date()
+        past = [d for d in df["_date"].unique() if d < today]   # today is still incomplete
+        if not past:
+            st.info("No production data yet.")
+            return
+        as_of = max(past)
+        m_start, m_end = _month_range(as_of)
+        month_days = _fc_working_days(m_start, m_end)
+        left_days = _fc_working_days(as_of + datetime.timedelta(days=1), m_end) if as_of < m_end else 0
+
+        rows = []
+        for shed in FC_SHEDS:
+            part = shed_rows(df, shed)
+            if part.empty:
+                continue
+            daily = (part.groupby("_date")["kg"].sum() / 1000).to_dict()
+            done, predicted = _fc_predict(daily, as_of)
+            if predicted <= 0:
+                continue
+            row = {"Shed": shed, "Done (T)": round(done, 1),
+                   "Month-end forecast (T)": round(predicted, 1),
+                   "Target (T)": "-", "Gap (T)": "-", "Needed per day (T)": "-",
+                   "Status": "No target"}
+            if shed in FC_DAILY_TARGET:
+                target = FC_DAILY_TARGET[shed] * month_days
+                gap = predicted - target
+                row["Target (T)"] = f"{target:,.0f}"
+                row["Gap (T)"] = f"{gap:+,.1f}"
+                if left_days:
+                    row["Needed per day (T)"] = f"{max(target - done, 0) / left_days:,.1f}"
+                row["Status"] = ("🟢 On track" if gap >= 0 else
+                                 "🟠 Slightly behind" if predicted >= 0.95 * target else
+                                 "🔴 Behind")
+            error = _fc_usual_error(daily, as_of)
+            row["Usual error"] = "Not enough history" if error is None else f"±{error:.0f}%"
+            rows.append(row)
+
+        st.markdown(f"**{as_of:%B %Y}**, data up to **{as_of:%d-%m-%Y}**")
+        if not rows:
+            st.info("No shed production found.")
+            return
+        st.dataframe(pd.DataFrame(rows), hide_index=True)
+        st.caption(f"Forecast = production done + (average per day in the last {FC_LOOKBACK} days × "
+                   "days left). 'Usual error' is how far this formula was from the real "
+                   "month-end in past months. It is an estimate, not a guarantee.")
 
 st.session_state["_alerts"] = {}          # naya
 _alert_slot = st.container()              # naya
 _chat_slot = st.container()
 render_chatbot()
 dashboard_body()
+render_forecast()
 render_whatsapp_summary()
 render_top_problems(_alert_slot)          # naya
 
